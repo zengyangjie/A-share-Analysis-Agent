@@ -1,0 +1,469 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V0.1 · 接入大模型 API 与多轮对话</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#243647;font:16px/1.85 "Microsoft YaHei",sans-serif}main{display:grid;grid-template-columns:235px minmax(0,1fr);max-width:1170px;margin:auto;padding:30px 20px;gap:26px}nav{position:sticky;top:24px;align-self:start;max-height:92vh;overflow:auto;font-size:14px}nav a,nav b{display:block;text-decoration:none;padding:6px 10px;color:#435467}nav b,small{letter-spacing:2px;color:#118175;font-weight:bold}nav a:hover,nav a.active{background:#d9eeea;color:#05675a;border-radius:7px}article{min-width:0;background:white;padding:0 6% 40px;border-radius:16px}header{background:#113047;color:white;margin:0 -6.818% 24px;padding:38px 6.818%;border-radius:16px 16px 0 0}small{color:#7ee3c9}h1{font-size:clamp(24px,4vw,35px);line-height:1.4;margin:12px 0}h2{font-size:23px;line-height:1.5;border-top:1px solid #dae4ea;padding-top:28px;margin-top:38px;scroll-margin-top:10px}h2:first-of-type{margin:0;border:0;padding-top:6px}h2 span,a,h3,strong{color:#087468}h2 span{margin-right:15px;font: bold 18px Consolas}code{font:14px/1.65 Consolas,monospace}p code{background:#eaf1f3;padding:3px;overflow-wrap:anywhere}pre,.scroll{overflow:auto}pre{background:#12293b;color:#ecf6ff;padding:19px;border-radius:10px}pre:before{display:block;content:attr(data-lang);color:#7ee3c9;font: bold 12px Consolas;margin-bottom:10px;text-transform:uppercase}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:10px;text-align:left;border-bottom:1px solid #dae4ea;min-width:85px}th{background:#e9eff3}blockquote,.flow{background:#e6f5ef;padding:12px 18px;margin:16px 0;border-left:3px solid #178977}blockquote p{margin:0}.flow{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;color:#106559;font-size:14px}li{margin:6px 0}
+@media(max-width:840px){main{display:block;padding:10px}nav{position:static;max-height:none;columns:2;margin-bottom:16px}nav a{break-inside:avoid}}
+@media print{nav{display:none}main{display:block;padding:0}article{padding:0}header,pre,small{color:#123;background:white;margin:0;padding:5px}pre,.scroll{overflow:visible}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #ccc}code{font-size:9pt}body{font-size:10pt;background:white}h2,h3{break-after:avoid}tr{break-inside:avoid}}
+</style></head><body><main><nav><b>STOCK AGENT</b><a href="#s1">01　本节目标</a><a href="#s2">02　一次请求如何往返</a><a href="#s3">03　准备 Python 环境</a><a href="#s4">04　配置 API Key</a><a href="#s5">05　第一次调用模型</a><a href="#s6">06　模型如何记住上文</a><a href="#s7">07　封装 LLMClient</a><a href="#s8">08　写出多轮对话循环</a><a href="#s9">09　观察 Token 消耗</a><a href="#s10">10　运行与验收</a><a href="#s11">11　常见错误排查</a><a href="#s12">12　九个课后练习</a><a href="#s13">13　从对话到股票 Agent</a></nav><article><header><small>PYTHON　/　V0.1</small><h1>接入大模型 API 与多轮对话</h1>股票分析 Agent 开发教程　 ·　入门　 ·　约 2–3 小时</header><h2 id="s1"><span>01</span>本节目标</h2>
+<p>用 Python 写一个终端聊天助手。第一轮告诉它你在研究哪家公司，第二轮只问“我刚才说的是哪家公司？”。如果它答对了，你还要能指出，<strong>第二次请求的哪条消息提供了答案</strong>。</p>
+<pre data-lang="text"><code>You: 我最近在研究宁德时代。
+Agent: 你希望从哪些方面研究宁德时代？
+You: 我刚才说的是哪家公司？
+Agent: 宁德时代。
+You: clear
+对话历史已清空。
+You: exit
+对话结束。
+</code></pre>
+<p>学完后，你将能独立管理 API Key、发送 HTTP 请求、读懂 JSON 响应、维护多轮消息，并统计 Token 用量。这个版本由用户逐轮发问，行情数据和自主工具调用留到后续版本。</p>
+<h2 id="s2"><span>02</span>一次请求如何往返</h2>
+<div class="flow"><b>Python 组装消息</b> → <b>HTTP POST</b> → <b>模型生成</b> → <b>解析 JSON</b></div>
+
+<p>以 DeepSeek 的 Chat Completions 接口为例。直接用 requests 发送请求，便于观察每个字段。可对照<a href="https://api-docs.deepseek.com/zh-cn/">首次调用 API</a>查看示例。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>你要告诉服务器什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API URL</td>
+<td>请求发往哪个地址</td>
+</tr>
+<tr>
+<td>Authorization</td>
+<td>用 Bearer 和 API Key 验证身份</td>
+</tr>
+<tr>
+<td>model</td>
+<td>使用哪个模型</td>
+</tr>
+<tr>
+<td>messages</td>
+<td>模型本次可以看到哪些消息</td>
+</tr>
+<tr>
+<td>max_tokens</td>
+<td>本次最多生成多少 Token</td>
+</tr>
+<tr>
+<td>stream</td>
+<td>是否分段返回，入门先用 False</td>
+</tr>
+<tr>
+<td>thinking</td>
+<td>本例关闭思考模式，换服务商时检查兼容性</td>
+</tr>
+<tr>
+<td>temperature</td>
+<td>可选的采样随机性参数，本例沿用默认值</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s3"><span>03</span>准备 Python 环境</h2>
+<p>在 Windows PowerShell 中执行以下命令。示例沿用独立的 StockAgent 练习目录。已有项目时直接进入目录，跳过创建步骤。</p>
+<pre data-lang="powershell"><code>Set-Location C:\Users\zyj\Codex\Agent
+New-Item -ItemType Directory StockAgent
+Set-Location StockAgent
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install requests python-dotenv
+python -m pip freeze | Set-Content -Encoding ascii requirements.txt
+</code></pre>
+<p>如果 PowerShell 阻止激活脚本，可跳过激活，把后续命令中的 <code>python</code> 换成 <code>.\.venv\Scripts\python.exe</code>，包括安装依赖的命令。</p>
+<pre data-lang="text"><code>StockAgent/
+├── .venv/              项目专用 Python 环境
+├── .gitignore          忽略本地文件
+├── .env                本地密钥与配置
+├── requirements.txt    依赖版本
+├── config.py           读取配置
+├── llm.py              发送请求、解析结果
+└── main.py             对话与历史记录
+</code></pre>
+<h2 id="s4"><span>04</span>配置 API Key</h2>
+<p>到 <a href="https://platform.deepseek.com/">DeepSeek 开放平台</a> 创建密钥，检查可用额度。调用可能产生费用。先在项目目录写好 <strong>.gitignore</strong>。</p>
+<pre data-lang="text"><code>.env
+.venv/
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+</code></pre>
+<p>再创建 <strong>.env</strong>，把第一行等号右边的占位符换成自己的密钥。确认文件没有多余的 .txt 后缀。密钥只保存在本地，避免打印或提交。</p>
+<pre data-lang="ini"><code>LLM_API_KEY=替换为你的密钥
+LLM_API_URL=https://api.deepseek.com/chat/completions
+LLM_MODEL=deepseek-flash
+</code></pre>
+<h3>config.py · 完整文件</h3>
+<pre data-lang="python"><code>import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).with_name(&quot;.env&quot;))
+
+API_KEY = os.getenv(&quot;LLM_API_KEY&quot;)
+API_URL = os.getenv(&quot;LLM_API_URL&quot;)
+MODEL = os.getenv(&quot;LLM_MODEL&quot;)
+
+if not all([API_KEY, API_URL, MODEL]) or API_KEY == &quot;替换为你的密钥&quot;:
+    raise ValueError(&quot;请检查 .env 中的模型配置&quot;)
+
+if __name__ == &quot;__main__&quot;:
+    print(&quot;已读取密钥&quot;, bool(API_KEY))
+    print(&quot;接口&quot;, API_URL)
+    print(&quot;模型&quot;, MODEL)
+</code></pre>
+<p>运行 <code>python config.py</code>。看到 True 表示读到了值，下一节请求成功才能确认密钥有效。<code>__name__</code> 判断让这些打印语句只在直接运行本文件时执行。</p>
+<h2 id="s5"><span>05</span>第一次调用模型</h2>
+<p>先在 <strong>llm.py</strong> 中写一次性实验。请求头负责认证，请求体描述任务。<code>json=payload</code> 让 requests 自动把字典编码为 JSON。</p>
+<pre data-lang="python"><code>import json
+import requests
+from config import API_KEY, API_URL, MODEL
+
+headers = {
+    &quot;Authorization&quot;: f&quot;Bearer {API_KEY}&quot;,
+    &quot;Content-Type&quot;: &quot;application/json&quot;,
+}
+
+payload = {
+    &quot;model&quot;: MODEL,
+    &quot;messages&quot;: [
+        {&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: &quot;你是一名股票研究助手。&quot;},
+        {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;请简单介绍市盈率。&quot;},
+    ],
+    &quot;thinking&quot;: {&quot;type&quot;: &quot;disabled&quot;},
+    &quot;max_tokens&quot;: 1024,
+    &quot;stream&quot;: False,
+}
+
+response = requests.post(API_URL, headers=headers, json=payload, timeout=60)
+print(response.status_code)
+response.raise_for_status()
+result = response.json()
+print(json.dumps(result, indent=4, ensure_ascii=False))
+print(result[&quot;choices&quot;][0][&quot;message&quot;][&quot;content&quot;])
+</code></pre>
+<p>运行 <code>python llm.py</code>。成功时通常先看到 200，随后看到完整响应和提取出的回答。下面是简化的模拟响应。</p>
+<pre data-lang="json"><code>{
+  &quot;choices&quot;: [
+    {
+      &quot;message&quot;: {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: &quot;市盈率是……&quot;},
+      &quot;finish_reason&quot;: &quot;stop&quot;
+    }
+  ],
+  &quot;usage&quot;: {
+    &quot;prompt_tokens&quot;: 25,
+    &quot;completion_tokens&quot;: 120,
+    &quot;total_tokens&quot;: 145
+  }
+}
+</code></pre>
+<p><strong>试着沿路径读一次。</strong> choices 是列表，索引 0 取第一项，message 是字典，content 才是要显示的文字。usage 与 choices 同级，记录本次用量。</p>
+<h2 id="s6"><span>06</span>模型如何记住上文</h2>
+<p><a href="https://api-docs.deepseek.com/zh-cn/guides/multi_round_chat">多轮对话接口</a>需要客户端重新提交相关历史。system 给出规则，user 存放提问，assistant 存放模型之前的回答。第二轮的 messages 看起来像这样。</p>
+<pre data-lang="python"><code>messages = [
+    {&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: &quot;你是一名股票研究助手。&quot;},
+    {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;我最近在研究宁德时代。&quot;},
+    {&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: &quot;你希望研究哪些方面？&quot;},
+    {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: &quot;我刚才说的是哪家公司？&quot;},
+]
+</code></pre>
+<blockquote>
+<p>做个对照实验。把列表中间两条消息删掉，再发出最后一个问题。模型此时缺少公司名称。程序重启后列表也会消失，这就是内存中保存的短期对话历史。</p>
+</blockquote>
+<h2 id="s7"><span>07</span>封装 LLMClient</h2>
+<p><strong>用下面的完整版本替换第 5 节的 llm.py。</strong> 保留旧实验会让 main.py 导入模块时额外发出一次请求。客户端只处理通信，调用方管理各自的历史。</p>
+<pre data-lang="python"><code>import requests
+from config import API_KEY, API_URL, MODEL
+
+
+class LLMClient:
+    def __init__(self):
+        self.api_url = API_URL
+        self.model = MODEL
+        self.headers = {
+            &quot;Authorization&quot;: f&quot;Bearer {API_KEY}&quot;,
+            &quot;Content-Type&quot;: &quot;application/json&quot;,
+        }
+
+    def chat(self, messages):
+        payload = {
+            &quot;model&quot;: self.model,
+            &quot;messages&quot;: messages,
+            &quot;thinking&quot;: {&quot;type&quot;: &quot;disabled&quot;},
+            &quot;max_tokens&quot;: 1024,
+            &quot;stream&quot;: False,
+        }
+        response = requests.post(
+            self.api_url, headers=self.headers, json=payload, timeout=60
+        )
+        response.raise_for_status()
+        result = response.json()
+        content = result[&quot;choices&quot;][0][&quot;message&quot;][&quot;content&quot;]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError(&quot;模型没有返回有效文本&quot;)
+        return {&quot;content&quot;: content, &quot;usage&quot;: result.get(&quot;usage&quot;) or {}}
+</code></pre>
+<p><code>LLMClient()</code> 初始化接口和请求头。每次 <code>chat(messages)</code> 接收一个列表，返回包含 content 和 usage 的字典。重构后直接运行 llm.py 不再输出回答，下一节从 main.py 发起请求。</p>
+<h2 id="s8"><span>08</span>写出多轮对话循环</h2>
+<h3>main.py · 完整文件</h3>
+<pre data-lang="python"><code>import requests
+from llm import LLMClient
+
+SYSTEM_PROMPT = &quot;&quot;&quot;
+你是一名 A 股研究助手。请用简洁的中文回答。
+区分事实和判断。缺少资料时明确说明。
+不要编造实时行情、财务数据或新闻。
+&quot;&quot;&quot;
+
+
+def main():
+    llm = LLMClient()
+    messages = [{&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: SYSTEM_PROMPT}]
+    total_tokens = 0
+    print(&quot;Stock Agent v0.1 | exit 退出 | clear 清空对话&quot;)
+
+    while True:
+        user_input = input(&quot;\nYou: &quot;).strip()
+        if not user_input:
+            continue
+        if user_input.lower() == &quot;exit&quot;:
+            print(&quot;对话结束。&quot;)
+            break
+        if user_input.lower() == &quot;clear&quot;:
+            messages = messages[:1]
+            print(&quot;对话历史已清空。&quot;)
+            continue
+
+        user_message = {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: user_input}
+        try:
+            result = llm.chat(messages + [user_message])
+            answer = result[&quot;content&quot;]
+            usage = result[&quot;usage&quot;]
+            current = usage.get(&quot;total_tokens&quot;, 0)
+            total_tokens += current
+        except requests.exceptions.Timeout:
+            print(&quot;请求超时，请稍后重试。&quot;)
+            continue
+        except requests.exceptions.RequestException as exc:
+            print(&quot;API 请求失败&quot;, exc)
+            continue
+        except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+            print(&quot;模型返回的数据格式异常。&quot;)
+            continue
+
+        messages.append(user_message)
+        messages.append({&quot;role&quot;: &quot;assistant&quot;, &quot;content&quot;: answer})
+        print(&quot;\nAgent:&quot;, answer)
+        print(f&quot;本次 Token {current} | 累计 Token {total_tokens}&quot;)
+
+
+if __name__ == &quot;__main__&quot;:
+    main()
+</code></pre>
+<p><strong>读懂三个细节。</strong> <code>messages + [user_message]</code> 创建临时列表，请求成功后才保存这轮问答。<code>messages[:1]</code> 只保留系统消息。clear 不会重置进程内的累计用量，退出后才会清零。</p>
+<h2 id="s9"><span>09</span>观察 Token 消耗</h2>
+<p>prompt_tokens 表示本次输入，completion_tokens 表示本次输出，total_tokens 表示合计。假设系统提示词占 50 个 Token，每轮用户增加 20 个、模型回答增加 100 个，忽略格式开销。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th style="text-align: right;">输入</th>
+<th style="text-align: right;">输出</th>
+<th style="text-align: right;">本次总量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td style="text-align: right;">70</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">170</td>
+</tr>
+<tr>
+<td>2</td>
+<td style="text-align: right;">190</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">290</td>
+</tr>
+<tr>
+<td>3</td>
+<td style="text-align: right;">310</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">410</td>
+</tr>
+<tr>
+<td>4</td>
+<td style="text-align: right;">430</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">530</td>
+</tr>
+<tr>
+<td>5</td>
+<td style="text-align: right;">550</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">650</td>
+</tr>
+<tr>
+<td>合计</td>
+<td style="text-align: right;">1550</td>
+<td style="text-align: right;">500</td>
+<td style="text-align: right;">2050</td>
+</tr>
+</tbody>
+</table></div>
+<p>第二轮输入包含上一轮的 120 个 Token。历史越长，每轮重复提交的内容越多。实际用量以响应为准，示例程序缺少 usage 时按 0 统计，不能据此推断免费。费用还取决于模型定价和缓存计费。</p>
+<h2 id="s10"><span>10</span>运行与验收</h2>
+<pre data-lang="powershell"><code>python main.py
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>测试</th>
+<th>操作</th>
+<th>预期结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基础对话</td>
+<td>询问什么是市净率</td>
+<td>返回中文回答和用量</td>
+</tr>
+<tr>
+<td>多轮记忆</td>
+<td>先说“我研究贵州茅台，代码 600519”，再问刚才的代码</td>
+<td>能复述 600519</td>
+</tr>
+<tr>
+<td>清空上下文</td>
+<td>输入 clear，再问刚才的代码</td>
+<td>历史中只剩系统消息，模型应说明信息不足</td>
+</tr>
+<tr>
+<td>能力边界</td>
+<td>询问今天的实时股价</td>
+<td>说明未接入实时数据，若编造价格则此项未通过</td>
+</tr>
+<tr>
+<td>用量统计</td>
+<td>连续提问，比较前后各轮</td>
+<td>累计量按返回值增加</td>
+</tr>
+<tr>
+<td>退出</td>
+<td>输入空行，再输入 exit</td>
+<td>空行不请求，exit 结束程序</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s11"><span>11</span>常见错误排查</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>优先检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>400 / 404</td>
+<td>请求参数、模型名和 URL，尤其是路径是否重复</td>
+</tr>
+<tr>
+<td>401 / 402</td>
+<td>分别检查密钥是否有效、账户额度是否足够</td>
+</tr>
+<tr>
+<td>429</td>
+<td>降低请求频率，稍后再试</td>
+</tr>
+<tr>
+<td>500 / 503</td>
+<td>服务异常或繁忙，稍后重试</td>
+</tr>
+<tr>
+<td>Timeout</td>
+<td>检查网络与超时设置</td>
+</tr>
+<tr>
+<td>ModuleNotFoundError</td>
+<td>确认安装依赖和启动程序使用同一 Python</td>
+</tr>
+<tr>
+<td>KeyError 或格式异常</td>
+<td>核对响应中的 choices、message、content，注意隐藏敏感内容</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s12"><span>12</span>九个课后练习</h2>
+<p>按顺序尝试，每做完一项就重新跑一遍第 10 节的验收。第 5 至 7 项为记忆管理打基础。</p>
+<ol>
+<li>增加 help 命令，打印可用命令。</li>
+<li>增加 history 命令，查看每条消息的角色和正文。</li>
+<li>增加 tokens 命令，分别统计累计输入和输出。</li>
+<li>用 time.perf_counter 统计请求耗时。</li>
+<li>把对话历史保存为本地 JSON，并将历史文件加入 .gitignore。</li>
+<li>启动时加载历史，处理文件不存在的情况。</li>
+<li>只保留系统消息和最近五轮完整问答。</li>
+<li>实现流式输出，完成后再保存整条回答。</li>
+<li>给可重试的错误添加有限次数的退避重试。</li>
+</ol>
+<h2 id="s13"><span>13</span>从对话到股票 Agent</h2>
+<pre data-lang="text"><code>main.py    管理输入、消息历史、用量
+   ↓
+llm.py     组装与发送请求  ←  config.py  ←  .env
+   ↓
+模型 API   返回回答和用量
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>下一项能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V0.1</td>
+<td>模型客户端与多轮对话</td>
+</tr>
+<tr>
+<td>V0.2</td>
+<td>SQLite 交易数据库</td>
+</tr>
+<tr>
+<td>V0.3</td>
+<td>Function Calling 与工具注册</td>
+</tr>
+<tr>
+<td>V0.4</td>
+<td>Agent Loop 与 ReAct</td>
+</tr>
+<tr>
+<td>V0.5</td>
+<td>新闻搜索</td>
+</tr>
+<tr>
+<td>V0.6</td>
+<td>Embedding 与自建向量库</td>
+</tr>
+<tr>
+<td>V0.7</td>
+<td>财报、研报 RAG</td>
+</tr>
+<tr>
+<td>V0.8</td>
+<td>自主规划</td>
+</tr>
+<tr>
+<td>V0.9</td>
+<td>递归研究</td>
+</tr>
+<tr>
+<td>V1.0</td>
+<td>反思与证据核验</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>离开本节前</strong>，合上代码，试着解释为什么第二轮请求要带上第一轮回答，以及为什么网络失败时不应直接把本轮问题写入历史。</p></article></main><script>const hs=[...document.querySelectorAll('h2')];function mark(){const i=hs.filter(h=>h.getBoundingClientRect().top<100).length;document.querySelectorAll('nav a').forEach((a,n)=>a.classList.toggle('active',n===Math.max(0,i-1)))}addEventListener('scroll',mark);mark()</script></body></html>

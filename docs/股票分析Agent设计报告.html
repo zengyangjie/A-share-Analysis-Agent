@@ -1,0 +1,343 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>股票分析 Agent 设计报告</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#20374b;font:16px/1.85 "Microsoft YaHei",sans-serif}main{display:grid;grid-template-columns:245px minmax(0,1fr);max-width:1210px;margin:auto;gap:32px;padding:36px 22px}nav{position:sticky;top:28px;align-self:start;font-size:14px}nav b{display:block;letter-spacing:2px;color:#107769;padding:12px}a{display:block;color:#354d62;text-decoration:none;padding:9px 12px;border-left:2px solid #ccdbe1}a:hover,a:focus{background:#e0efeb;color:#006858;border-color:#008670}article{background:white;padding:40px 5%;border-top:6px solid #107769;border-radius:6px;min-width:0}h1,h2,h3{line-height:1.45;color:#122e44}h1{margin:0;font-size:clamp(26px,4vw,38px)}h1+p{color:#107769;font-size:14px;margin:8px 0 28px}h2{border-top:1px solid #d6e3e7;margin-top:40px;padding-top:26px;font-size:23px;scroll-margin-top:12px}h3,strong{color:#12675e}table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.65}td,th{padding:11px;text-align:left;border-bottom:1px solid #dce6ea;vertical-align:top}th{color:white;background:#1e4058}tr:nth-child(even){background:#f5f9fa}td:first-child{font-weight:bold;min-width:105px}pre,div{overflow:auto}pre{padding:22px;color:#e6f5f5;background:#142f43;border-radius:8px}code{font:14px/1.7 Consolas,"Microsoft YaHei",monospace}blockquote{margin:22px 0;background:#eef8f5;border-left:4px solid #128474;padding:2px 20px}li{margin:10px 0}
+@media screen and (max-width:900px){main{display:block;padding:12px}nav{position:static;margin-bottom:22px}article{padding:24px 5%}table{min-width:550px}}
+@media print{nav{display:none}main{display:block;padding:0}article{padding:0;border:0}body{background:white;font-size:11pt}h2,h3{break-after:avoid}tr,pre,blockquote{break-inside:avoid}pre,div{overflow:visible}pre,th{white-space:pre-wrap;background:#edf3f5;color:#162d42}code{font-size:9pt;overflow-wrap:anywhere}table{font-size:10pt}}</style><main><nav><b>STOCK AGENT / 01</b><a href="#s1">01　从固定流程到自主研究</a><a href="#s2">02　一次研究怎样运行</a><a href="#s3">03　案例推演：为什么某公司股价持续下跌？</a><a href="#s4">04　组件与职责</a><a href="#s5">05　SQLite 与简易 RAG</a><a href="#s6">06　递归控制与证据复核</a><a href="#s7">07　项目目录与开发路线</a><a href="#s8">08　第一版交付标准</a></nav><article><h1>股票分析 Agent 设计报告</h1>
+<p>2026 年 12 月 16 日 · 设计稿 v1.0 · 从零搭建单智能体</p>
+<p><strong>项目目标</strong>　给定一家公司、一个研究问题和一个信息截止时间，让 Agent 自行制定计划、调用工具、追查新线索，最终交付一份可核查的研究报告。报告应区分已知事实、可能解释和尚未解决的问题。</p>
+<p><strong>实现范围</strong>　用原生 Python 编写调度、工具注册、检索和评估逻辑。通过 API Key 调用大模型，不依赖现成 Agent 框架。第一版用 SQLite 保存交易数据、文档片段和向量，用 NumPy 计算相似度。新闻检索独立接入。</p>
+<h2 id="s1">01　从固定流程到自主研究</h2>
+<p>只要开发者预先写好“查行情 → 读财报 → 搜新闻 → 写报告”的顺序，即使每步都调用模型，研究路径也基本固定。要练习自主规划，关键是让新证据有机会改变后续任务。</p>
+<div><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>Agent 可以决定什么</th>
+<th>如何观察能力是否生效</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定工作流</td>
+<td>在预设材料中提取和总结信息</td>
+<td>同一输入可以重复运行，便于建立对照</td>
+</tr>
+<tr>
+<td>自主分析</td>
+<td>选择研究问题、工具和执行顺序</td>
+<td>更换公司或问题后，任务清单随之改变</td>
+</tr>
+<tr>
+<td>深度研究</td>
+<td>追查新问题、暂停低价值分支、修正结论</td>
+<td>日志能显示哪条证据触发了新任务，以及新发现如何改变原结论</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>一次搜索后换几个关键词，属于迭代检索。把新发现转化为有独立目标的子问题，求解后再将结果交还给父问题，才体现了这里所说的递归研究。</p>
+</blockquote>
+<h2 id="s2">02　一次研究怎样运行</h2>
+<p><strong>外层循环管理研究计划，内层循环解决当前问题。</strong> 外层决定还缺哪些答案，内层根据每次工具返回的结果选择下一步。两层可以共用同一个大模型。</p>
+<pre><code class="language-text">研究问题 + 股票代码 + 信息截止时间
+  ↓
+规划器生成任务清单，标明优先级与依赖
+  ↓
+选择可执行任务 ←───────────────┐
+  ↓                            │
+ReAct 选择工具 → 执行 → 记录证据  │
+  ↓                            │
+评估当前问题                    │
+  ├─ 缺少材料 → 调整检索条件 ────┤
+  ├─ 出现关键线索 → 创建子任务 ──┤
+  ├─ 子任务完成 → 更新父任务 ────┤
+  └─ 已有答案 → 检查剩余任务 ────┘
+  ↓ 全部完成，或预算耗尽
+核对引用，输出结论、反证与未解问题
+</code></pre>
+<div><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>需要回答的问题</th>
+<th>程序保存的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Planning 自主规划</td>
+<td>先查什么？哪些任务依赖前面的结果？</td>
+<td>任务列表、优先级、依赖和完成条件</td>
+</tr>
+<tr>
+<td>ReAct 行动与反馈</td>
+<td>现在用哪个工具？返回结果是否可用？</td>
+<td>工具名、参数、结果摘要、证据编号</td>
+</tr>
+<tr>
+<td>Recursive Research 递归研究</td>
+<td>新线索能否改变父问题的结论？</td>
+<td>子问题、父任务编号、触发证据、回传结果</td>
+</tr>
+<tr>
+<td>Reflection 复核</td>
+<td>证据支持哪种解释？有没有相反材料？</td>
+<td>结论状态、冲突记录、补查请求</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s3">03　案例推演：为什么某公司股价持续下跌？</h2>
+<p>以下为虚构场景，用于测试研究路径。先明确时间区间、比较基准和价格复权口径，再核对区间内哪些信息已公开。</p>
+<ol>
+<li><strong>确认现象。</strong> 从 SQLite 读取个股和行业指数的同期行情。若两者跌幅接近，优先调查行业因素。若个股显著跑输，再重点排查公司事件。</li>
+<li><strong>建立时间线。</strong> 搜索公告和新闻，记录首次公开时间。假设发现毛利率下降和股东减持公告，分别登记两条线索。</li>
+<li><strong>递归追查。</strong> 针对毛利率下降检索财报附注。若发现产品售价下降，继续查询同行售价与行业供需。另一条分支核对减持计划、实际进展和披露日期。</li>
+<li><strong>回传并调整。</strong> 若减持公告晚于研究区间，排除这份公告对区间内跌幅的直接解释。若同行也降价，提高行业供需分支的优先级。</li>
+<li><strong>复核结论。</strong> 即使能解释毛利率下降，也要单独评估它与股价变化的关系。若缺少市场预期或事件时点证据，保留为待验证假设。</li>
+</ol>
+<pre><code class="language-text">股价下跌有哪些可能解释？
+├─ 公司盈利能力是否变化？
+│  └─ 毛利率为何下降？
+│     ├─ 成本上升？ → 财报成本明细、原材料价格
+│     └─ 售价下降？ → 产品结构、同行价格、行业供需
+├─ 减持公告是否在下跌前公开？ → 公告原文与披露时间
+└─ 是否属于行业整体波动？ → 行业指数与同业表现
+</code></pre>
+<p><strong>一个有用的测试</strong>　保留相同问题和行情，只改变减持公告的公开时间。若公告移到截止时间之后，Agent 应停止引用它，并在日志中记录时间过滤结果。</p>
+<h2 id="s4">04　组件与职责</h2>
+<div><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>建议模块</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>交互</td>
+<td>CLI，后续可加 Streamlit</td>
+<td>接收研究问题、标的、截止时间和预算</td>
+</tr>
+<tr>
+<td>模型接口</td>
+<td>LLM Client</td>
+<td>读取环境变量中的密钥，封装请求、超时、重试和结构化输出校验</td>
+</tr>
+<tr>
+<td>调度</td>
+<td>Planner、Task Manager</td>
+<td>拆分任务，按依赖调度，处理等待、完成和重规划</td>
+</tr>
+<tr>
+<td>执行</td>
+<td>Agent Loop、Tool Registry</td>
+<td>校验参数，只执行已注册工具，将执行结果反馈给模型</td>
+</tr>
+<tr>
+<td>研究</td>
+<td>Researcher、Reviewer</td>
+<td>生成子问题、合并结果、核查反证和引用</td>
+</tr>
+<tr>
+<td>上下文与记忆</td>
+<td>Context Manager、Memory</td>
+<td>保存当前任务、阶段摘要和历史研究记录，按需取回原文</td>
+</tr>
+<tr>
+<td>数据与检索</td>
+<td>SQLite、Vector Store、Retriever</td>
+<td>查询结构化数据，按公司、日期和语义检索文档</td>
+</tr>
+<tr>
+<td>输出与评估</td>
+<td>Evidence Manager、Writer、Evaluator</td>
+<td>维护证据编号，生成报告，检查引用和成本</td>
+</tr>
+</tbody>
+</table></div>
+<h3>第一批工具</h3>
+<div><table>
+<thead>
+<tr>
+<th>Python 接口草案</th>
+<th>返回内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get_prices(symbol, start, end, adjustment)</code></td>
+<td>交易日期、价格、成交量、复权口径及数据来源</td>
+</tr>
+<tr>
+<td><code>get_financials(symbol, metric, period, as_of)</code></td>
+<td>指标值、单位、报告期、披露日期和报表口径</td>
+</tr>
+<tr>
+<td><code>search_reports(symbol, query, as_of, k)</code></td>
+<td>财报或研报片段、页码、发布日期及文档编号</td>
+</tr>
+<tr>
+<td><code>search_news(query, start, end)</code></td>
+<td>新闻标题、发布时间、链接和摘要</td>
+</tr>
+<tr>
+<td><code>read_page(url)</code></td>
+<td>网页正文、出处、可核实的发布时间或读取失败原因</td>
+</tr>
+<tr>
+<td><code>calculate(operation, values)</code></td>
+<td>经允许的计算结果、公式和输入值</td>
+</tr>
+</tbody>
+</table></div>
+<p>ReAct 可以调用全部工具。模型返回工具名和参数，Python 负责参数检查、数据库查询和数值计算。工具失败、未找到资料和真实数值为零应分别表示。</p>
+<h2 id="s5">05　SQLite 与简易 RAG</h2>
+<p>精确数值走结构化查询，解释性材料走文档检索。两条路径通过股票代码、报告期和来源编号关联，便于从数字追溯到原文。</p>
+<div><table>
+<thead>
+<tr>
+<th>建议表名</th>
+<th>关键字段或内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>daily_prices</td>
+<td>标的、交易日、开高低收、成交量、复权方式、来源</td>
+</tr>
+<tr>
+<td>financial_metrics</td>
+<td>标的、指标、数值、单位、报告期、披露时间、版本、来源</td>
+</tr>
+<tr>
+<td>documents</td>
+<td>文档编号、公司、类型、标题、公开时间、文件路径或链接、内容哈希</td>
+</tr>
+<tr>
+<td>chunks</td>
+<td>片段编号、文档编号、章节、页码、原文、向量、模型名和维度</td>
+</tr>
+<tr>
+<td>tasks</td>
+<td>研究批次、任务编号、父任务、问题、深度、状态、结果摘要</td>
+</tr>
+<tr>
+<td>evidence</td>
+<td>证据编号、任务编号、原文或数值、来源位置、公开时间、获取时间</td>
+</tr>
+</tbody>
+</table></div>
+<h3>离线建库</h3>
+<ol>
+<li>用 PyMuPDF 按页提取财报和研报。扫描页、错行表格和空白页标记为待处理。</li>
+<li>按章节和段落切分，保留标题、页码和少量重叠文本。表格保留列名和单位。</li>
+<li>调用 Embedding 接口或本地向量模型，将片段编码为向量。以统一数值类型写入 SQLite，并记录模型和维度。</li>
+</ol>
+<h3>在线问答</h3>
+<ol>
+<li>先筛选公司、文档类型和公开时间，再用建库时相同的模型编码问题。</li>
+<li>用 NumPy 计算余弦相似度，排除零向量，取最相关的 K 个片段，合并重复内容。</li>
+<li>将片段与证据编号一并交给模型。引用时保留文档标题和页码，若检索不到依据就明确说明。</li>
+</ol>
+<p><strong>时间约束</strong>　报告期和实际公开时间分别保存。历史研究只使用截止时点已公开的版本。新闻转载需追溯原始来源，避免将同一消息重复计作独立证据。</p>
+<h2 id="s6">06　递归控制与证据复核</h2>
+<p>建议先用任务队列实现研究树。每个子任务记录父任务编号，子任务完成后唤醒父任务。这样可以暂停、恢复和检查各分支，无需依赖 Python 函数递归。</p>
+<pre><code class="language-python"># 调度伪代码，展示各组件如何协作
+queue = planner.create(question, as_of)
+while queue.has_ready_task() and budget.remaining():
+    task = queue.take_ready()
+    evidence = react.run(task, tools, budget, as_of)
+    review = reviewer.check(task, evidence, task.child_results)
+    if review.sufficient:
+        queue.finish_and_notify_parent(task, review)
+    elif review.children and budget.can_expand(task):
+        queue.add_unique_children_or_mark_unresolved(task, review.children)
+    elif review.new_query and budget.can_retry(task):
+        queue.retry(task, review.new_query)
+    else:
+        queue.mark_unresolved_and_notify_parent(task, review.gaps)
+
+return writer.build(queue.results(), queue.unresolved(), as_of)
+</code></pre>
+<p><strong>首轮调试参数</strong>　根任务深度为 0，最多向下展开 2 层，每个任务最多生成 3 个子问题。全局最多调用工具 20 次、模型 30 次，单个任务最多重试 2 次。这些数值用于起步，后续根据日志调整。</p>
+<ul>
+<li><strong>去重</strong>　对相同标的、时间范围和研究问题复用已有结果。若没有新问题可执行，记录缺口并通知父任务。</li>
+<li><strong>预算</strong>　所有分支共享计数器，每次请求前检查余额，为最终汇总预留资源。预算耗尽时返回部分结果。</li>
+<li><strong>复核</strong>　每个假设分别记录支持证据、反面证据和缺失信息。证据冲突时优先回查原始披露，仍无法解决时保留分歧。</li>
+<li><strong>停止</strong>　全部关键问题已回答、连续检索没有新材料或达到预算时结束。明确记录停止原因。</li>
+</ul>
+<h2 id="s7">07　项目目录与开发路线</h2>
+<pre><code class="language-text">StockAgent/
+├── main.py                命令行入口
+├── config.py              模型、路径和预算配置
+├── core/                  模型接口、循环、规划、调度、复核
+├── tools/                 工具注册、行情、财务、新闻、计算
+├── rag/                   解析、切分、向量化、存储、检索
+├── database/              表结构、导入、参数化查询
+├── memory/                任务状态、摘要、证据记录
+├── prompts/               规划、执行、复核、报告模板
+├── data/                  财报、研报、SQLite 数据库
+├── tests/                 组件测试与固定样例
+├── evaluation/            评估问题及参考证据
+├── logs/                  脱敏运行日志
+└── outputs/               研究报告
+</code></pre>
+<div><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>本阶段实现</th>
+<th>验收方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V0.1–0.2</td>
+<td>LLM API、SQLite 行情导入</td>
+<td>用固定样例验证日期、价格与区间收益计算</td>
+</tr>
+<tr>
+<td>V0.3–0.4</td>
+<td>工具注册、Agent Loop、ReAct</td>
+<td>自主查两组行情并比较，非法参数被拒绝</td>
+</tr>
+<tr>
+<td>V0.5</td>
+<td>新闻搜索与原文读取</td>
+<td>能处理空结果、转载和过期链接</td>
+</tr>
+<tr>
+<td>V0.6–0.7</td>
+<td>Embedding、向量存储、RAG</td>
+<td>给定已知财报问题，检索命中目标页并正确引用</td>
+</tr>
+<tr>
+<td>V0.8</td>
+<td>Planning 与任务管理</td>
+<td>更换行业后研究计划改变，依赖顺序合理</td>
+</tr>
+<tr>
+<td>V0.9</td>
+<td>递归研究</td>
+<td>新线索触发子问题，结果回传，重复问题不再展开</td>
+</tr>
+<tr>
+<td>V1.0</td>
+<td>反思与证据复核</td>
+<td>加入矛盾证据后，结论随之修正或标明不确定</td>
+</tr>
+<tr>
+<td>V1.1–1.2</td>
+<td>记忆、上下文、评估</td>
+<td>中断后可恢复，能统计检索命中率、引用准确率、耗时和费用</td>
+</tr>
+<tr>
+<td>V2.0 可选</td>
+<td>MCP、Skills、多智能体</td>
+<td>在相同样例和预算下与单智能体比较，再决定是否采用</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s8">08　第一版交付标准</h2>
+<p><strong>建议从一个问题开始练习。</strong> 给定一个股票代码和截止日期，比较最近 20 个交易日内个股与行业指数的表现，找出同期公开的可能解释，并说明哪些解释还缺证据。</p>
+<p>最终报告应包含研究范围、行情对比、事件时间线、候选解释及反证、未解问题、来源明细。另存一份执行日志，记录任务关系、工具调用、证据编号、耗时和停止原因。</p>
+<p>验收时用同一批材料分别模拟资料齐全、关键公告缺失、来源互相冲突和预算提前耗尽四种情况。合格的系统应能在材料不足时缩小结论范围，并让读者沿引用找到原始依据。</p></article></main></html>
