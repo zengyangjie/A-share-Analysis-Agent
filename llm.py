@@ -24,8 +24,8 @@ class LLMClient:
                 "type": "disabled"
             },
             "max_tokens": 1024,
-            # "stream": False
-            "stream": True
+            # 练习 08 会改为 True 并配合 SSE 解析；当前仍是同步 JSON 响应
+            "stream": False
         }
 
         response = requests.post(
