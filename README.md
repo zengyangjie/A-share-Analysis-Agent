@@ -1,6 +1,6 @@
 # A-shares Analysis Agent
 
-A 股研究助手的 Python 原型。V0.1 提供中文终端多轮对话，通过 Chat Completions API 调用模型，在当前进程中维护对话历史，并显示接口返回的 Token 用量。
+A 股研究助手的 Python 原型。V0.1 提供中文终端多轮对话，通过 Chat Completions API 调用模型，在本地保存对话历史，并显示接口返回的 Token 用量。
 
 当前版本由模型根据对话内容回答。行情与公告检索、SQLite 知识库和证据复核是设计报告中的后续功能。
 
@@ -40,12 +40,16 @@ LLM_MODEL=your_model_name
 
 | 文件 | 用途 |
 | --- | --- |
-| `main.py` | 终端入口、命令分发、系统提示词、对话历史持久化、Token 与耗时统计 |
+| `main.py` | 启动终端应用 |
 | `config.py` | 加载环境变量并检查模型配置 |
-| `llm.py` | HTTP 客户端：SSE 流式解析、可重试错误自动重试 |
+| `llm.py` | HTTP 客户端，负责 SSE 流式解析、结束标记检查和可恢复错误的重试 |
+| `stock_agent/cli.py` | 终端命令分发、流式输出和错误提示 |
+| `stock_agent/chat.py` | 对话上下文、回合提交、Token 和耗时统计 |
+| `stock_agent/history.py` | 会话历史的校验、读取与保存 |
 | `requirements.txt` | Python 依赖及版本 |
 
 ## 项目文档
 
 - [股票分析 Agent 设计报告](docs/股票分析Agent设计报告.md)
 - [V0.1 教程：接入大模型 API 与多轮对话](docs/tutorials/V0.1_接入大模型API与多轮对话.html)（HTML 可在本地浏览器打开）
+- [V0.1 实验总结](docs/reports/V0.1_实验总结.md)

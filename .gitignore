@@ -12,6 +12,10 @@ __pycache__/
 history.json
 history.json.tmp
 
+# 本地 Agent 工作约定与项目说明
+/AGENTS.md
+/docs/Agent.md
+
 # IDE
 .idea/
 .vscode/

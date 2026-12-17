@@ -10,6 +10,10 @@ RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 MAX_RETRIES = 3
 
 
+class IncompleteStreamError(requests.RequestException):
+    """The model connection closed before the SSE completion marker."""
+
+
 class LLMClient:
 
     def __init__(self):
@@ -87,7 +91,7 @@ class LLMClient:
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
-                    break
+                    return
                 try:
                     chunk = json.loads(data)
                 except json.JSONDecodeError:
@@ -100,3 +104,5 @@ class LLMClient:
                 piece = (choices[0].get("delta") or {}).get("content")
                 if piece:
                     yield piece
+        self.last_usage = {}
+        raise IncompleteStreamError("模型响应提前结束，未收到 [DONE]，本轮未保存。")
