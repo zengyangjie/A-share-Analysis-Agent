@@ -8,6 +8,10 @@
 __pycache__/
 *.pyc
 
+# 本地会话记录
+history.json
+history.json.tmp
+
 # IDE
 .idea/
 .vscode/

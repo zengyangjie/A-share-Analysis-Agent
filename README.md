@@ -25,24 +25,24 @@ LLM_MODEL=your_model_name
 
 ## 运行
 
-`main.py` 使用 `llm.py` 中的客户端。若服务商在 `stream=True` 时返回 SSE，请先将 `llm.py` 中的 `"stream": True` 改为 `"stream": False`，使响应格式与现有 JSON 解析逻辑一致。
-
 ```powershell
 .\.venv\Scripts\python.exe main.py
 ```
 
 - 输入问题开始对话，例如「我在研究一家消费电子公司，请列出做基本面分析时需要查证的问题」。
-- 输入 `clear` 清空对话历史。累计 Token 用量会保留到进程退出。
-- 输入 `exit` 结束对话。
+- 回答以流式逐段打印，状态行同时给出总耗时与首字延迟。
+- 输入 `help` 查看所有命令；`history` 打印历史消息；`tokens` 统计输入/输出 Token 与平均耗时；`clear` 清空对话历史；`exit` 结束对话。
+- 每次成功对话后历史自动写入 `history.json`（已加入 `.gitignore`），下次启动自动恢复；文件损坏或轮次不完整时以新会话启动。
+- 每次请求只发送系统提示词与最近 5 轮对话，本地完整历史不受影响。
+- 网络异常与 408/409/425/429/5xx 自动重试，最多 3 次，指数退避（1s/2s/4s，带抖动，429/503 优先遵循 `Retry-After`）；其余 4xx 直接报错。流式回答中途断流不重试，丢弃本轮且不写入历史。
 
 ## 项目文件
 
 | 文件 | 用途 |
 | --- | --- |
-| `main.py` | 终端入口、系统提示词、对话历史和 Token 统计 |
+| `main.py` | 终端入口、命令分发、系统提示词、对话历史持久化、Token 与耗时统计 |
 | `config.py` | 加载环境变量并检查模型配置 |
-| `llm.py` | 入口使用的 HTTP 客户端 |
-| `LLMClinet.py` | 独立的非流式客户端实现 |
+| `llm.py` | HTTP 客户端：SSE 流式解析、可重试错误自动重试 |
 | `requirements.txt` | Python 依赖及版本 |
 
 ## 项目文档
