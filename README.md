@@ -1,4 +1,4 @@
-# A-shares Analysis Agent
+# A-share Analysis Agent
 
 A 股研究助手的 Python 原型。V0.1 提供中文终端多轮对话，通过 Chat Completions API 调用模型，在本地保存对话历史，并显示接口返回的 Token 用量。V0.2 增加本地 SQLite 行情库，可按代码、日期区间与复权口径查询日线，并计算区间涨跌幅。V0.3 接入 Function Calling 与工具注册表，模型可按自然语言问题选择参数调用本地行情工具。
 
