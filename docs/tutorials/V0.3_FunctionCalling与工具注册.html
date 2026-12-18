@@ -1,0 +1,400 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>V0.3 · Function Calling 与工具注册</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#243647;font:16px/1.85 "Microsoft YaHei",sans-serif}main{display:grid;grid-template-columns:235px minmax(0,1fr);max-width:1170px;margin:auto;padding:30px 20px;gap:26px}nav{position:sticky;top:24px;align-self:start;max-height:92vh;overflow:auto;font-size:14px}nav a,nav b{display:block;text-decoration:none;padding:6px 10px;color:#435467}nav b,small{letter-spacing:2px;color:#118175;font-weight:bold}nav a:hover,nav a.active{background:#d9eeea;color:#05675a;border-radius:7px}article{min-width:0;background:white;padding:0 6% 40px;border-radius:16px}header{background:#113047;color:white;margin:0 -6.818% 24px;padding:38px 6.818%;border-radius:16px 16px 0 0}small{color:#7ee3c9}h1{font-size:clamp(24px,4vw,35px);line-height:1.4;margin:12px 0}h2{font-size:23px;line-height:1.5;border-top:1px solid #dae4ea;padding-top:28px;margin-top:38px;scroll-margin-top:10px}h2:first-of-type{margin:0;border:0;padding-top:6px}h2 span,a,h3,strong{color:#087468}h2 span{margin-right:15px;font: bold 18px Consolas}code{font:14px/1.65 Consolas,monospace}p code{background:#eaf1f3;padding:3px;overflow-wrap:anywhere}pre,.scroll{overflow:auto}pre{background:#12293b;color:#ecf6ff;padding:19px;border-radius:10px}pre:before{display:block;content:attr(data-lang);color:#7ee3c9;font: bold 12px Consolas;margin-bottom:10px;text-transform:uppercase}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:10px;text-align:left;border-bottom:1px solid #dae4ea;min-width:85px}th{background:#e9eff3}blockquote,.flow{background:#e6f5ef;padding:12px 18px;margin:16px 0;border-left:3px solid #178977}blockquote p{margin:0}.flow{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;color:#106559;font-size:14px}li{margin:6px 0}
+@media(max-width:840px){main{display:block;padding:10px}nav{position:static;max-height:none;columns:2;margin-bottom:16px}nav a{break-inside:avoid}}
+@media print{nav{display:none}main{display:block;padding:0}article{padding:0}header,pre,small{color:#123;background:white;margin:0;padding:5px}pre,.scroll{overflow:visible}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #ccc}code{font-size:9pt}body{font-size:10pt;background:white}h2,h3{break-after:avoid}tr{break-inside:avoid}}
+
+section{background:#edf6f4;padding:18px;border-radius:12px}button,select{padding:8px 14px;font:inherit;background:white;border:1px solid #bccecd;border-radius:6px}button:enabled{color:white;background:#086a60;cursor:pointer}#view{white-space:pre-wrap;overflow-wrap:anywhere}article{overflow-wrap:anywhere}@media print{button{display:none}}
+</style></head><body><main><nav><b>STOCK AGENT</b><a href="#s1">01　让模型选择查询参数</a><a href="#s2">02　看懂一次工具调用</a><a href="#s3">03　准备已有项目</a><a href="#s4">04　用 JSON Schema 描述工具</a><a href="#s5">05　注册并执行 Python 函数</a><a href="#s6">06　先在本地模拟模型</a><a href="#s7">07　让客户端返回完整消息</a><a href="#s8">08　串起一轮工具调用</a><a href="#s9">09　在终端增加 ask</a><a href="#s10">10　联调与验收</a><a href="#s11">11　排错与进阶练习</a></nav><article><header><small>PYTHON　/　V0.3</small><h1>Function Calling 与工具注册</h1>股票分析 Agent 开发教程　 ·　让模型调用 SQLite 行情查询</header>
+<h2 id="s1"><span>01</span>让模型选择查询参数</h2>
+<p>先在终端输入两次同一个问题。第一行是 V0.2 的本地命令，第二行是本课完成后的自然语言入口。</p>
+<pre data-lang="text"><code>prices 000001.SZ 2026-03-02 2026-03-05 raw
+ask 请查 000001.SZ 从 2026-03-02 到 2026-03-05 的不复权日线，区间涨跌幅是多少？
+</code></pre>
+<p><strong>验收基准</strong>　V0.2 的虚构样例有 4 条匹配记录，首末收盘价 10.00 → 10.50 元，涨幅 +5.00%，来源 demo。模型可能换一种措辞。检查它选择的参数、程序查到的记录和最终答案是否一致。</p>
+<p>本课的 ask 是独立单轮实验。它复用 V0.1 的 HTTP 客户端和 V0.2 的查询接口。模型有一次选择工具的机会，程序执行这一批调用，再请模型总结。V0.4 才开始根据执行结果反复选择下一步。</p>
+<h2 id="s2"><span>02</span>看懂一次工具调用</h2>
+<p>在下面切换情境，按步骤查看请求和返回。演示数据来自本课预设的示例，浏览器本地即可操作。</p>
+<section><label>情境 <select id="scene"><option>查询不复权行情</option><option>查询空区间</option><option>缺少起止日期</option></select></label>
+<h3 id="stage"></h3><pre id="view"></pre><button id="prev">上一步</button> <button id="next">下一步</button></section>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>名称</th>
+<th>由谁提供</th>
+<th>它解决什么问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tools</td>
+<td>Python</td>
+<td>告知模型可用函数名和参数格式</td>
+</tr>
+<tr>
+<td>assistant.tool_calls</td>
+<td>模型</td>
+<td>给出一个或多个调用请求，或直接回答</td>
+</tr>
+<tr>
+<td>function.arguments</td>
+<td>模型</td>
+<td>把参数编码成 JSON 字符串，程序用 json.loads 解析</td>
+</tr>
+<tr>
+<td>invoke</td>
+<td>Python</td>
+<td>校验名称与参数，在本地调用登记的函数</td>
+</tr>
+<tr>
+<td>tool_call_id</td>
+<td>Python 从调用中原样取出</td>
+<td>让每条结果对应到正确的调用</td>
+</tr>
+<tr>
+<td>tool.content</td>
+<td>Python</td>
+<td>把结果用 json.dumps 编码成文本，供模型阅读</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么要保留第一次的 assistant 消息？</strong> 它记录了调用编号和参数。第二次请求中，先放这条消息，再给每个调用追加一条带相同编号的 tool 消息。只提取 assistant.content 会丢掉调用信息。协议示例见 <a href="https://api-docs.deepseek.com/guides/tool_calls/">DeepSeek Tool Calls</a>。</p>
+<h2 id="s3"><span>03</span>准备已有项目</h2>
+<p>在 AAA 根目录运行。先确认 V0.2 查询可用。若提示缺库，按 <a href="V0.2_SQLite股票行情数据库.html#s6">V0.2 教程第 6 节</a> 在练习库中导入样本。</p>
+<pre data-lang="powershell"><code>Set-Location 'C:\Users\zyj\DSH\A股_dsh\AAA'
+.\.venv\Scripts\python.exe -m stock_agent.market.query 000001.SZ 2026-03-02 2026-03-05 raw
+New-Item -ItemType Directory -Force stock_agent\tools
+New-Item -ItemType File stock_agent\tools\__init__.py
+</code></pre>
+<p>最后一行仅在首次创建包时执行。沿用项目虚拟环境和 .env。第 4 至 6 节可离线完成。</p>
+<pre data-lang="text"><code>AAA/
+├── llm.py                       添加返回完整消息的方法
+└── stock_agent/
+    ├── cli.py                   增加 ask 分支
+    ├── market/
+    │   ├── store.py             复用 get_prices
+    │   └── query.py             复用 summarize
+    └── tools/
+        ├── __init__.py          留空
+        ├── registry.py          第 4、5 节依次写入
+        └── runner.py            第 8 节新建
+</code></pre>
+<h2 id="s4"><span>04</span>用 JSON Schema 描述工具</h2>
+<h3>stock_agent/tools/registry.py · 第 1 段</h3>
+<p>先建立工具描述。工具名要和后续注册表一致。描述里写清数据来源、单位、允许的口径以及需要用户补充哪些信息。</p>
+<pre data-lang="python"><code>import json
+import sqlite3
+
+from ..market.query import summarize
+from ..market.store import get_prices
+
+PRICE_SCHEMA = {
+    &quot;type&quot;: &quot;function&quot;,
+    &quot;function&quot;: {
+        &quot;name&quot;: &quot;get_prices&quot;,
+        &quot;description&quot;: (
+            &quot;读取本地模拟日线，返回实际日期、收盘价（元）与区间摘要。&quot;
+            &quot;需要股票代码、起止日和复权口径，缺少时先询问用户。&quot;
+        ),
+        &quot;parameters&quot;: {
+            &quot;type&quot;: &quot;object&quot;,
+            &quot;properties&quot;: {
+                &quot;symbol&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;description&quot;: &quot;含交易所后缀，例如 000001.SZ&quot;},
+                &quot;start&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;description&quot;: &quot;起始日 YYYY-MM-DD，含当天&quot;},
+                &quot;end&quot;: {&quot;type&quot;: &quot;string&quot;, &quot;description&quot;: &quot;结束日 YYYY-MM-DD，含当天&quot;},
+                &quot;adjustment&quot;: {
+                    &quot;type&quot;: &quot;string&quot;,
+                    &quot;enum&quot;: [&quot;raw&quot;, &quot;qfq&quot;],
+                    &quot;description&quot;: &quot;raw 不复权，qfq 前复权&quot;,
+                },
+            },
+            &quot;required&quot;: [&quot;symbol&quot;, &quot;start&quot;, &quot;end&quot;, &quot;adjustment&quot;],
+            &quot;additionalProperties&quot;: False,
+        },
+    },
+}
+</code></pre>
+<p><code>properties</code> 给每个参数起名并标注类型，<code>required</code> 列出必填键，<code>enum</code> 限定可选值。下一节还要在本地检查参数。比如 2026-02-30 是字符串，只有进一步校验日期才能发现错误。</p>
+<h2 id="s5"><span>05</span>注册并执行 Python 函数</h2>
+<h3>stock_agent/tools/registry.py · 追加第 2 段</h3>
+<p>用一个字典把模型看到的描述与实际 Python 函数绑定。行情适配函数复用 <code>summarize</code> 的计算，额外保留日期和收盘价供核对。示例假定使用六行练习库。</p>
+<pre data-lang="python"><code>def price_result(**kwargs):
+    rows = get_prices(**kwargs)
+    return {
+        &quot;count&quot;: len(rows),
+        &quot;summary&quot;: summarize(rows),
+        &quot;closes&quot;: [[row[&quot;trade_date&quot;], row[&quot;close&quot;]] for row in rows],
+        &quot;sources&quot;: sorted({row[&quot;source&quot;] for row in rows}),
+    }
+
+
+REGISTRY = {
+    PRICE_SCHEMA[&quot;function&quot;][&quot;name&quot;]: (PRICE_SCHEMA, price_result),
+}
+TOOLS = [schema for schema, handler in REGISTRY.values()]
+
+
+def invoke(name, arguments):
+    if not isinstance(name, str) or name not in REGISTRY:
+        return {&quot;ok&quot;: False, &quot;error&quot;: &quot;未知工具&quot;}
+    schema, handler = REGISTRY[name]
+    try:
+        params = json.loads(arguments)
+    except (TypeError, json.JSONDecodeError):
+        return {&quot;ok&quot;: False, &quot;error&quot;: &quot;参数应为 JSON 字符串&quot;}
+
+    required = schema[&quot;function&quot;][&quot;parameters&quot;][&quot;required&quot;]
+    if not isinstance(params, dict) or set(params) != set(required):
+        return {&quot;ok&quot;: False, &quot;error&quot;: &quot;需要且仅接受 &quot; + &quot;, &quot;.join(required)}
+    if not all(isinstance(v, str) and v.strip() for v in params.values()):
+        return {&quot;ok&quot;: False, &quot;error&quot;: &quot;各参数应为非空字符串&quot;}
+
+    try:
+        data = handler(**params)
+    except ValueError as exc:
+        return {&quot;ok&quot;: False, &quot;error&quot;: str(exc)}
+    except (OSError, sqlite3.Error):
+        return {&quot;ok&quot;: False, &quot;error&quot;: &quot;行情库读取失败，请检查导入状态&quot;}
+    return {&quot;ok&quot;: True, &quot;data&quot;: data}
+</code></pre>
+<p><strong>理解两处设计。</strong> <code>handler(**params)</code> 按参数名展开字典，减少位置传错的机会。<code>ok=True, count=0</code> 表示查询正常但无记录，<code>ok=False</code> 表示本次调用失败。后者不能用来推断股票停牌。</p>
+<p>这里的校验器只覆盖本课四个必填字符串。日期先后、标的格式和口径取值继续交给 store.py。后续增加整数或可选参数时，需按各自的规则校验。</p>
+<h2 id="s6"><span>06</span>先在本地模拟模型</h2>
+<p>在 PowerShell 粘贴整段，先验证执行函数。模型返回的 arguments 在传输时是字符串，所以用 <code>json.dumps</code> 模拟一次。</p>
+<pre data-lang="powershell"><code>@'
+import json
+from stock_agent.tools.registry import invoke
+
+args = dict(symbol=&quot;000001.SZ&quot;, start=&quot;2026-03-02&quot;, end=&quot;2026-03-05&quot;, adjustment=&quot;raw&quot;)
+result = invoke(&quot;get_prices&quot;, json.dumps(args))
+assert result[&quot;ok&quot;] and result[&quot;data&quot;][&quot;count&quot;] == 4
+assert &quot;+5.00%&quot; in result[&quot;data&quot;][&quot;summary&quot;]
+print(result[&quot;data&quot;][&quot;summary&quot;])
+assert not invoke(&quot;other&quot;, &quot;{}&quot;)[&quot;ok&quot;]
+assert not invoke(&quot;get_prices&quot;, &quot;{&quot;)[&quot;ok&quot;]
+assert not invoke(&quot;get_prices&quot;, &quot;{}&quot;)[&quot;ok&quot;]
+assert not invoke(&quot;get_prices&quot;, json.dumps(dict(args, extra=1)))[&quot;ok&quot;]
+assert not invoke(&quot;get_prices&quot;, json.dumps(dict(args, end=123)))[&quot;ok&quot;]
+assert not invoke(&quot;get_prices&quot;, json.dumps(dict(args, adjustment=&quot;hfq&quot;)))[&quot;ok&quot;]
+print(&quot;Registry OK&quot;)
+'@ | .\.venv\Scripts\python.exe -
+</code></pre>
+<p>看到 Registry OK 后再接 API。若第一条断言失败，先打印 result，核对练习库、日期和口径。</p>
+<h2 id="s7"><span>07</span>让客户端返回完整消息</h2>
+<h3>llm.py · 在 LLMClient 内增加方法</h3>
+<p>把这段写在原 <code>chat</code> 方法旁，保留四个空格的类内缩进。复用已有的 <code>_payload</code> 和 <code>_post</code>，沿用关闭思考模式的设置。工具实验使用非流式响应，便于观察完整 JSON。</p>
+<pre data-lang="python"><code>    def complete(self, messages, tools=None):
+        payload = self._payload(messages, stream=False)
+        if tools:
+            payload[&quot;tools&quot;] = tools
+            payload[&quot;tool_choice&quot;] = &quot;auto&quot;
+        with self._post(payload) as response:
+            result = response.json()
+
+        choice = result[&quot;choices&quot;][0]
+        if choice.get(&quot;finish_reason&quot;) not in (&quot;stop&quot;, &quot;tool_calls&quot;):
+            raise ValueError(&quot;模型响应未正常完成&quot;)
+        return choice[&quot;message&quot;], result.get(&quot;usage&quot;) or {}
+</code></pre>
+<p>第一次调用传入 TOOLS，让模型选择动作。如果它请求查库，第二次只传包含工具结果的 messages，让模型生成文字。每次调用独立返回 usage，便于统计两次请求。</p>
+<h2 id="s8"><span>08</span>串起一轮工具调用</h2>
+<h3>stock_agent/tools/runner.py · 完整文件</h3>
+<p>先读下面四步，再逐段手写。保留第一条回复，解析并执行每项调用，按编号回传结果，最后检查是否收到有效答案。</p>
+<pre data-lang="python"><code>import json
+
+from .registry import TOOLS, invoke
+
+PROMPT = (
+    &quot;你是股票研究教学助手。查询具体行情必须使用 get_prices。&quot;
+    &quot;若代码、起止日期或复权方式不完整，先追问，禁止猜测。&quot;
+    &quot;一般概念直接解释。工具数据来自虚构练习库。&quot;
+    &quot;按工具摘要回答，注明模拟数据、来源、实际日期和口径。&quot;
+    &quot;出错、无记录或样本不足时，说明原因，禁止补造数值。&quot;
+)
+
+
+def answer_text(message):
+    text = message.get(&quot;content&quot;)
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError(&quot;模型缺少最终回答&quot;)
+    return text.strip()
+
+
+def ask_once(client, question):
+    messages = [
+        {&quot;role&quot;: &quot;system&quot;, &quot;content&quot;: PROMPT},
+        {&quot;role&quot;: &quot;user&quot;, &quot;content&quot;: question},
+    ]
+    first, usage = client.complete(messages, tools=TOOLS)
+    calls = first.get(&quot;tool_calls&quot;) or []
+    usages = [usage]
+    trace = []
+    if not calls:
+        return answer_text(first), trace, usages
+
+    messages.append(first)
+    seen = set()
+    for call in calls:
+        call_id = call[&quot;id&quot;]
+        if not isinstance(call_id, str) or not call_id or call_id in seen:
+            raise ValueError(&quot;调用编号为空或重复&quot;)
+        seen.add(call_id)
+        fn = call[&quot;function&quot;]
+        result = invoke(fn[&quot;name&quot;], fn[&quot;arguments&quot;])
+        trace.append((call_id, fn, result))
+        messages.append({
+            &quot;role&quot;: &quot;tool&quot;,
+            &quot;tool_call_id&quot;: call_id,
+            &quot;content&quot;: json.dumps(result, ensure_ascii=False),
+        })
+
+    final, usage = client.complete(messages)
+    usages.append(usage)
+    if final.get(&quot;tool_calls&quot;):
+        raise ValueError(&quot;已达到本课的一批工具调用上限&quot;)
+    return answer_text(final), trace, usages
+</code></pre>
+<p><code>for call in calls</code> 遍历第一条消息中的多项请求。例如同时查两只股票，第一条消息可能包含两个编号。两份结果应一次发回。这里限制的是模型决策轮数，实际 HTTP 重试次数由 llm.py 控制。</p>
+<h2 id="s9"><span>09</span>在终端增加 ask</h2>
+<h3>stock_agent/cli.py · 四处局部修改</h3>
+<p><strong>① 导入</strong>　在现有 <code>from .market.query import run_query</code> 附近增加一行。</p>
+<pre data-lang="python"><code>from .tools.runner import ask_once
+</code></pre>
+<p><strong>② 帮助文字</strong>　在 COMMANDS 字典内部加一行。</p>
+<pre data-lang="python"><code>    &quot;ask&quot;: &quot;单轮工具实验，例如 ask 查询 000001.SZ 2026-03-02 到 2026-03-05 不复权涨幅&quot;,
+</code></pre>
+<p><strong>③ 展示结果</strong>　在 main 函数上方添加以下函数。当前 cli.py 已导入 requests。</p>
+<pre data-lang="python"><code>def run_ask(client, question):
+    if not question:
+        print(&quot;请在 ask 后写完整问题&quot;)
+        return
+    try:
+        answer, trace, usages = ask_once(client, question)
+    except (requests.RequestException, ValueError, KeyError, TypeError,
+            IndexError, AttributeError) as exc:
+        print(&quot;工具实验失败&quot;, exc)
+        return
+
+    for call_id, fn, result in trace:
+        print(&quot;工具&quot;, call_id, fn[&quot;name&quot;], fn[&quot;arguments&quot;])
+        print(&quot;结果&quot;, result[&quot;data&quot;][&quot;summary&quot;] if result[&quot;ok&quot;] else result[&quot;error&quot;])
+    print(&quot;回答&quot;, answer)
+    total = sum(item.get(&quot;total_tokens&quot;) or 0 for item in usages)
+    print(f&quot;模型回复 {len(usages)} 次，工具调用 {len(trace)} 次，已报告 Token {total}&quot;)
+</code></pre>
+<p><strong>④ 命令分发</strong>　在 main 的 while 循环中找到 <code>parts = user_input.split()</code>。在它下面、prices 判断之前插入以下分支。V0.1 的 ChatSession 已通过 session.llm 保存客户端。</p>
+<pre data-lang="python"><code>        if parts[0].lower() == &quot;ask&quot;:
+            question = user_input[len(parts[0]):].strip()
+            run_ask(session.llm, question)
+            continue
+</code></pre>
+<p>每次 ask 单独显示模型报告的 Token。普通对话的 tokens 和 history 仍由 ChatSession 管理。如果模型追问缺少的日期，下一次 ask 需要把代码、起止日和复权方式写全。</p>
+<h2 id="s10"><span>10</span>联调与验收</h2>
+<p>完成本地测试后，使用已配置的 DeepSeek API 运行。ask 会把问题和调用后的样例结果发送给模型，调用会使用账户额度。</p>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe main.py
+</code></pre>
+<pre data-lang="text"><code>prices 000001.SZ 2026-03-02 2026-03-05 raw
+ask 查 000001.SZ 2026-03-02 至 2026-03-05 不复权涨跌幅，列出实际首末收盘价
+ask 什么是复权？
+ask 查 000001.SZ 的涨幅
+ask 查 000001.SZ 从 2026-03-06 到 2026-03-07 的不复权涨幅
+ask 查 000001.SZ 从 2026-03-02 到 2026-03-05 的前复权涨幅
+exit
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>观察工具记录</th>
+<th>检查最终答复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>明确查询</td>
+<td>get_prices 参数完整，raw 匹配 4 条</td>
+<td>标明模拟样本、demo、10.00 → 10.50 和 +5.00%</td>
+</tr>
+<tr>
+<td>概念解释</td>
+<td>预计 0 次工具调用</td>
+<td>直接解释概念</td>
+</tr>
+<tr>
+<td>缺少条件</td>
+<td>预计先追问日期和口径</td>
+<td>若擅自补日期，记为模型行为未通过</td>
+</tr>
+<tr>
+<td>空区间</td>
+<td>ok 为真，count 为 0</td>
+<td>说明练习库没有匹配记录</td>
+</tr>
+<tr>
+<td>仅一个收盘价</td>
+<td>qfq 匹配 1 条</td>
+<td>说明两个交易日才可计算</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>检查真实调用记录。</strong> 若数字碰巧答对但工具调用为 0，该查询仍应记为未通过。<code>auto</code> 允许模型决定是否调用。本课用提示词引导选择，程序只对实际收到的调用校验参数。</p>
+<h2 id="s11"><span>11</span>排错与进阶练习</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>症状</th>
+<th>排查顺序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>assistant.content 为空</td>
+<td>查看 tool_calls 是否有值，确认调用的是 complete</td>
+</tr>
+<tr>
+<td>JSON 解析出错</td>
+<td>检查 arguments 是否已是字典或被重复编码</td>
+</tr>
+<tr>
+<td>第二次请求返回 400</td>
+<td>检查 assistant 消息是否保留，每个调用 id 是否对应一条 tool 消息</td>
+</tr>
+<tr>
+<td>模型答错但工具摘要正确</td>
+<td>对照发回的 content 和最终回答，记录错误引用的数字</td>
+</tr>
+<tr>
+<td>明明有数据却查不到</td>
+<td>对照 prices 的代码后缀、起止日、复权口径和本地数据库路径</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li><strong>离线测试。</strong> 用一个假的 complete 方法依次返回工具请求和最终文字。断言第二次输入的角色顺序为 system、user、assistant、tool，且编号一致。</li>
+<li><strong>同轮两个调用。</strong> 构造两只股票对应的两个 call_id，检查每条结果都可追溯到自己的请求。把第二个编号改成重复值，观察异常。</li>
+<li><strong>加入新工具。</strong> 写一个按股票代码查询本地可用日期范围的工具。先写 Schema，再把函数加入 REGISTRY，用单个字符串参数验证它。展示函数需为新工具提供 summary 字段或改成通用展示。</li>
+<li><strong>走向 V0.4。</strong> 试着让程序先查可用日期，再根据结果选取最近两个交易日。第二步的参数取决于第一步的结果，需要执行下一轮决策。下一课将为这个循环设置停止条件。</li>
+</ol>
+<p>完成后，在阶段报告中记录一次完整的参数、调用编号、工具摘要和最终回答，以及一次失败案例。回顾时根据这些记录判断问题出在模型选参、Python 执行还是模型转述。</p>
+</article></main><script>
+const scene=document.getElementById('scene'), prev=document.getElementById('prev'), next=document.getElementById('next');
+let step=0;
+function draw(){
+ const empty=scene.selectedIndex===1;
+ const args={symbol:'000001.SZ',start:empty?'2026-03-06':'2026-03-02',end:empty?'2026-03-07':'2026-03-05',adjustment:'raw'};
+ const question=scene.selectedIndex===2?'查询 000001.SZ 不复权涨幅':'查询 000001.SZ 从 '+args.start+' 到 '+args.end+' 的不复权涨幅';
+ const call={id:'call_01',type:'function',function:{name:'get_prices',arguments:JSON.stringify(args)}};
+ const data=empty?{count:0,summary:'区间内没有匹配的行情',closes:[],sources:[]}:
+ {count:4,summary:'000001.SZ | raw | 4 条 | demo · 10.00 → 10.50 元 · +5.00%',closes:[['2026-03-02',10],['2026-03-03',10.4],['2026-03-04',10.2],['2026-03-05',10.5]],sources:['demo']};
+ const steps=[['用户提出问题',{role:'user',content:question}]];
+ if(scene.selectedIndex===2) steps.push(['模型直接追问',{role:'assistant',content:'请提供起始日和结束日。'}]);
+ else steps.push(['模型请求工具',{role:'assistant',tool_calls:[call]}],['Python 执行查询',{ok:true,data}],['追加工具消息并再次请求模型',{role:'tool',tool_call_id:call.id,content:JSON.stringify({ok:true,data})}],['模型生成回答',{role:'assistant',content:empty?'模拟库在该区间内没有匹配的记录。':'模拟数据 demo 显示，3 月 2 日至 5 日不复权收盘价从 10.00 元升至 10.50 元，涨幅为 5.00%。'}]);
+ document.getElementById('stage').textContent=(step+1)+' / '+steps.length+'　'+steps[step][0];
+ document.getElementById('view').textContent=JSON.stringify(steps[step][1],null,2);
+ prev.disabled=step===0;
+ next.disabled=step===steps.length-1;
+}
+scene.onchange=()=>{step=0;draw()};
+prev.onclick=()=>{step--;draw()};
+next.onclick=()=>{step++;draw()};
+draw();
+const hs=[...document.querySelectorAll('h2')];function mark(){const i=hs.filter(h=>h.getBoundingClientRect().top<100).length;document.querySelectorAll('nav a').forEach((a,n)=>a.classList.toggle('active',n===Math.max(0,i-1)))}addEventListener('scroll',mark);mark()</script></body></html>

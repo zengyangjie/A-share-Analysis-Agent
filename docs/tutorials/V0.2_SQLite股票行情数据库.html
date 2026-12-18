@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V0.2 · 用 SQLite 搭建股票行情数据库</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#243647;font:16px/1.85 "Microsoft YaHei",sans-serif}main{display:grid;grid-template-columns:235px minmax(0,1fr);max-width:1170px;margin:auto;padding:30px 20px;gap:26px}nav{position:sticky;top:24px;align-self:start;max-height:92vh;overflow:auto;font-size:14px}nav a,nav b{display:block;text-decoration:none;padding:6px 10px;color:#435467}nav b,small{letter-spacing:2px;color:#118175;font-weight:bold}nav a:hover,nav a.active{background:#d9eeea;color:#05675a;border-radius:7px}article{min-width:0;background:white;padding:0 6% 40px;border-radius:16px}header{background:#113047;color:white;margin:0 -6.818% 24px;padding:38px 6.818%;border-radius:16px 16px 0 0}small{color:#7ee3c9}h1{font-size:clamp(24px,4vw,35px);line-height:1.4;margin:12px 0}h2{font-size:23px;line-height:1.5;border-top:1px solid #dae4ea;padding-top:28px;margin-top:38px;scroll-margin-top:10px}h2:first-of-type{margin:0;border:0;padding-top:6px}h2 span,a,h3,strong{color:#087468}h2 span{margin-right:15px;font: bold 18px Consolas}code{font:14px/1.65 Consolas,monospace}p code{background:#eaf1f3;padding:3px;overflow-wrap:anywhere}pre,.scroll{overflow:auto}pre{background:#12293b;color:#ecf6ff;padding:19px;border-radius:10px}pre:before{display:block;content:attr(data-lang);color:#7ee3c9;font: bold 12px Consolas;margin-bottom:10px;text-transform:uppercase}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:10px;text-align:left;border-bottom:1px solid #dae4ea;min-width:85px}th{background:#e9eff3}blockquote,.flow{background:#e6f5ef;padding:12px 18px;margin:16px 0;border-left:3px solid #178977}blockquote p{margin:0}.flow{display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;color:#106559;font-size:14px}li{margin:6px 0}
+@media(max-width:840px){main{display:block;padding:10px}nav{position:static;max-height:none;columns:2;margin-bottom:16px}nav a{break-inside:avoid}}
+@media print{nav{display:none}main{display:block;padding:0}article{padding:0}header,pre,small{color:#123;background:white;margin:0;padding:5px}pre,.scroll{overflow:visible}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #ccc}code{font-size:9pt}body{font-size:10pt;background:white}h2,h3{break-after:avoid}tr{break-inside:avoid}}
+
+.lab {background:#f5faf9;border:1px solid #cde2dc;border-radius:12px;padding:16px}
+.filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:18px}
+label {font-size:13px;color:#496471}
+select {display:block;width:100%;font:inherit;font-size:14px;background:white;color:#163b4b;border:1px solid #b2c9cf;border-radius:6px;padding:8px}
+.lab table {background:white;font-variant-numeric:tabular-nums}
+.lab th {background:#dfefec}
+.lab output {display:block;color:#115e56;font-weight:600;padding-top:12px}
+code,td {overflow-wrap:anywhere}
+pre code {overflow-wrap:normal}
+article {overflow-wrap:anywhere}
+h3 {font-size:18px}
+nav a {line-height:1.65}
+@media print {pre code {overflow-wrap:anywhere}.lab {break-inside:avoid}header {margin:0}h2 {padding-top:10px}table {font-size:10pt}}
+</style></head>
+<body><main>
+<nav aria-label="教程目录"><b>STOCK AGENT</b><a href="#s1">01　先算出预期答案</a><a href="#s2">02　项目与运行环境</a><a href="#s3">03　设计一行行情</a><a href="#s4">04　创建 SQLite 表</a><a href="#s5">05　写入与重复导入</a><a href="#s6">06　从 CSV 导入数据</a><a href="#s7">07　实现 get_prices</a><a href="#s8">08　计算区间涨跌幅</a><a href="#s9">09　接到 V0.1 终端</a><a href="#s10">10　验收与排错</a><a href="#s11">11　进阶实验与下一版本</a></nav>
+<article><header><small>PYTHON　/　V0.2</small>
+<h1>用 SQLite 搭建股票行情数据库</h1>
+股票分析 Agent 开发教程　 ·　日线导入、区间查询与涨跌幅计算</header>
+<h2 id="s1"><span>01</span>先算出预期答案</h2>
+<p>在 V0.1 中，程序把对话历史交给模型。现在试着让程序直接回答一个能手算核对的问题。</p>
+<blockquote>
+<p>查出 000001.SZ 从 2026-03-02 到 2026-03-05 的不复权日线。这几天有几条记录？首末收盘价相差多少？区间涨跌幅是多少？</p>
+</blockquote>
+<p>本课使用<strong>虚构日线</strong>。收盘价依次为 10.00、10.40、10.20、10.50 元。你应该得到 4 条记录，首末相差 0.50 元，涨跌幅为 (10.50 ÷ 10.00 − 1) × 100% = <strong>5.00%</strong>。四个收盘价之间有三个变化区间。</p>
+<h3>动手改一次查询条件</h3>
+<p>试试把起始日改到 3 月 3 日，再切换复权口径。观察行数、日期和计算基准怎样变化。下方演示在浏览器里筛选与本课 CSV 相同的数据。</p>
+<section class="lab" aria-label="模拟日线区间筛选">
+<div class="filters">
+<label>代码<select id="symbol"><option>000001.SZ</option><option>000002.SZ</option></select></label>
+<label>起始日<select id="start"></select></label>
+<label>结束日<select id="end"></select></label>
+<label>价格口径<select id="adj"><option value="raw">不复权 raw</option><option value="qfq">前复权 qfq</option></select></label>
+</div>
+<div class="scroll"><table><thead><tr><th>交易日</th><th>收盘价 / 元</th><th>成交量 / 股</th><th>来源</th></tr></thead>
+<tbody id="quotes"></tbody></table></div>
+<output id="result" aria-live="polite"></output>
+<noscript>启用 JavaScript 后可以在此筛选样例。完整数据见第 3 节。</noscript>
+</section>
+<h2 id="s2"><span>02</span>项目与运行环境</h2>
+<p>在 AAA 根目录打开 PowerShell。沿用 V0.1 的虚拟环境。行情模块只用 Python 标准库，前八节可离线完成。</p>
+<pre data-lang="powershell"><code>Set-Location 'C:\Users\zyj\DSH\A股_dsh\AAA'
+.\.venv\Scripts\python.exe -c &quot;import sqlite3; print(sqlite3.sqlite_version)&quot;
+New-Item -ItemType Directory -Force stock_agent\market, data
+New-Item -ItemType File stock_agent\market\__init__.py
+</code></pre>
+<p>最后一步只在首次创建包时执行。把 <code>/data/</code>作为单独一行加到 AAA 的 <code>.gitignore</code>。练习数据放在 AAA 自己的 data 目录里。</p>
+<pre data-lang="text"><code>AAA/
+├── data/
+│   ├── demo.csv             第 3 节手写
+│   └── tutorial.sqlite3     第 6 节运行后生成
+├── stock_agent/
+│   ├── cli.py               第 9 节增加 prices 命令
+│   └── market/
+│       ├── __init__.py      留空
+│       ├── store.py         第 4、5、7 节按顺序追加
+│       ├── load.py          第 6 节导入 CSV
+│       └── query.py         第 8 节计算与展示
+└── main.py                  沿用 V0.1 的启动入口
+</code></pre>
+<p><strong>手写顺序</strong>　先把数据存进去，再从独立查询命令读出来，最后接入聊天终端。各节代码标题注明文件名和追加方式。每条运行命令都从 AAA 根目录执行。</p>
+<h2 id="s3"><span>03</span>设计一行行情</h2>
+<h3>data/demo.csv · 新建</h3>
+<p>按 UTF-8 保存。价格单位为元，volume 的单位为股。保留 CSV 中的原始行序与第一行字段名。</p>
+<pre data-lang="csv"><code>symbol,trade_date,adjustment,open,high,low,close,volume,source
+000001.SZ,2026-03-04,raw,10.40,10.50,10.10,10.20,130000,demo
+000001.SZ,2026-03-02,raw,9.90,10.20,9.80,10.00,100000,demo
+000001.SZ,2026-03-05,raw,10.20,10.60,10.15,10.50,150000,demo
+000001.SZ,2026-03-03,raw,10.05,10.50,10.00,10.40,120000,demo
+000001.SZ,2026-03-02,qfq,9.40,9.70,9.30,9.50,100000,demo
+000002.SZ,2026-03-02,raw,19.80,20.30,19.50,20.00,90000,demo
+</code></pre>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>观察</th>
+<th>对数据库设计的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>代码带前导零和交易所后缀</td>
+<td>用 TEXT 保留完整代码。统一大写并去掉两侧空白</td>
+</tr>
+<tr>
+<td>第一行是 3 月 4 日</td>
+<td>写入顺序与交易日顺序可能不同。查询时显式排序</td>
+</tr>
+<tr>
+<td>3 月 2 日有三行</td>
+<td>代码、日期、复权口径共同确定一条记录</td>
+</tr>
+<tr>
+<td>raw 和 qfq 的收盘价不同</td>
+<td>raw 表示不复权，qfq 表示前复权。每次查询指定一种口径</td>
+</tr>
+<tr>
+<td>每行都有 source</td>
+<td>示例库保存每个主键的最新值，更新会同时替换来源。需要多来源并存时再扩展主键和查询参数</td>
+</tr>
+</tbody>
+</table></div>
+<p>先回答一个问题。若主键只包含股票代码和交易日，第五条数据会如何影响第二条数据？写完第 5 节再回来验证。</p>
+<h2 id="s4"><span>04</span>创建 SQLite 表</h2>
+<p>SQLite 把数据库保存在一个文件中。用 <code>sqlite3.connect</code> 打开连接，用 <code>execute</code> 执行一条 SQL。建表语句里的字段约束会在写入时生效。</p>
+<h3>stock_agent/market/store.py · 第 1 段</h3>
+<pre data-lang="python"><code>import re
+import sqlite3
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parents[2] / &quot;data&quot;
+DB_PATH = DATA_DIR / &quot;tutorial.sqlite3&quot;
+
+SCHEMA = &quot;&quot;&quot;
+CREATE TABLE IF NOT EXISTS daily_prices (
+    symbol TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    adjustment TEXT NOT NULL CHECK (adjustment IN ('raw', 'qfq')),
+    open REAL NOT NULL CHECK (open &gt; 0),
+    high REAL NOT NULL CHECK (high &gt; 0),
+    low REAL NOT NULL CHECK (low &gt; 0),
+    close REAL NOT NULL CHECK (close &gt; 0),
+    volume INTEGER NOT NULL CHECK (volume &gt;= 0),
+    source TEXT NOT NULL CHECK (length(trim(source)) &gt; 0),
+    PRIMARY KEY (symbol, adjustment, trade_date),
+    CHECK (low &lt;= open AND open &lt;= high),
+    CHECK (low &lt;= close AND close &lt;= high)
+)
+&quot;&quot;&quot;
+
+
+def init_db():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        with conn:
+            conn.execute(SCHEMA)
+</code></pre>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe -c &quot;from stock_agent.market.store import init_db, DB_PATH; init_db(); print(DB_PATH)&quot;
+</code></pre>
+<p>核对输出路径应以 <code>AAA\data\tutorial.sqlite3</code> 结尾。再运行一次，已有表会保留。修改 SCHEMA 后，<code>IF NOT EXISTS</code> 会跳过已有表，试验新版表结构时可换用新的练习库文件名。</p>
+<ul>
+<li><strong>主键顺序</strong>　查询先限定代码和复权口径，再筛交易日区间。复合主键对应的索引也按这个顺序排列。</li>
+<li><strong>双层 with</strong>　外层 closing 在退出时关闭连接。内层连接上下文在有事务时负责提交或回滚。第 5 节会用到批量写入的回滚。</li>
+<li><strong>价格精度</strong>　REAL 便于做本课的近似计算，显示时再保留两位。比较浮点结果时用容差。</li>
+</ul>
+<h2 id="s5"><span>05</span>写入与重复导入</h2>
+<h3>stock_agent/market/store.py · 追加第 2 段</h3>
+<p>六行 CSV 重复导入两次，数据库应保留六行。数据源若修订某天的收盘价，按同一个主键更新旧记录。这种“存在就更新，否则插入”的操作叫 UPSERT。</p>
+<pre data-lang="python"><code>UPSERT = &quot;&quot;&quot;
+INSERT INTO daily_prices
+    (symbol, trade_date, adjustment, open, high, low, close, volume, source)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(symbol, adjustment, trade_date) DO UPDATE SET
+    open = excluded.open,
+    high = excluded.high,
+    low = excluded.low,
+    close = excluded.close,
+    volume = excluded.volume,
+    source = excluded.source
+&quot;&quot;&quot;
+
+
+def check_symbol(value):
+    symbol = value.strip().upper()
+    if not re.fullmatch(r&quot;[0-9]{6}\.(SZ|SH|BJ)&quot;, symbol):
+        raise ValueError(&quot;代码示例为 000001.SZ&quot;)
+    return symbol
+
+
+def check_date(value):
+    value = value.strip()
+    if date.fromisoformat(value).isoformat() != value:
+        raise ValueError(&quot;日期请用 YYYY-MM-DD&quot;)
+    return value
+
+
+def check_adjustment(value):
+    value = value.strip().lower()
+    if value not in {&quot;raw&quot;, &quot;qfq&quot;}:
+        raise ValueError(&quot;复权口径请用 raw 或 qfq&quot;)
+    return value
+
+
+def upsert_prices(rows):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        with conn:
+            conn.executemany(UPSERT, rows)
+            count = conn.execute(&quot;SELECT COUNT(*) FROM daily_prices&quot;).fetchone()[0]
+    return count
+</code></pre>
+<p><code>excluded.close</code> 指本次准备插入的收盘价。<code>executemany</code> 按顺序绑定每行的九个值。假如最后一行的最低价高于收盘价，SQLite 会抛出异常，内层 with 回滚这批写入。count 表示整张表的行数，包括此前保存的其他标的。</p>
+<h2 id="s6"><span>06</span>从 CSV 导入数据</h2>
+<h3>stock_agent/market/load.py · 新建</h3>
+<p><code>DictReader</code> 把每行读为字典，值通常为字符串。这里把价格转成有限浮点数、成交量转成整数。先解析整份小样本，便于在写入前报告坏行的行号。</p>
+<pre data-lang="python"><code>import csv
+import math
+
+from .store import (
+    DATA_DIR, check_adjustment, check_date, check_symbol, init_db, upsert_prices,
+)
+
+
+def parse_row(row):
+    prices = [float(row[key]) for key in (&quot;open&quot;, &quot;high&quot;, &quot;low&quot;, &quot;close&quot;)]
+    if not all(math.isfinite(value) for value in prices):
+        raise ValueError(&quot;价格必须为有限数值&quot;)
+    return (
+        check_symbol(row[&quot;symbol&quot;]),
+        check_date(row[&quot;trade_date&quot;]),
+        check_adjustment(row[&quot;adjustment&quot;]),
+        *prices,
+        int(row[&quot;volume&quot;]),
+        row[&quot;source&quot;].strip(),
+    )
+
+
+def import_csv(path):
+    rows = []
+    with path.open(encoding=&quot;utf-8-sig&quot;, newline=&quot;&quot;) as file:
+        reader = csv.DictReader(file)
+        for number, row in enumerate(reader, start=2):
+            try:
+                rows.append(parse_row(row))
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise ValueError(f&quot;第 {number} 行解析失败，{exc}&quot;) from exc
+    if not rows:
+        raise ValueError(&quot;CSV 缺少数据行&quot;)
+    init_db()
+    return upsert_prices(rows)
+
+
+if __name__ == &quot;__main__&quot;:
+    count = import_csv(DATA_DIR / &quot;demo.csv&quot;)
+    print(f&quot;数据库共 {count} 条日线&quot;)
+</code></pre>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe -m stock_agent.market.load
+.\.venv\Scripts\python.exe -m stock_agent.market.load
+</code></pre>
+<p><strong>检查点</strong>　在空练习库中，两次都应打印“数据库共 6 条日线”。若第二次变成 12 条，检查复合主键与实际打开的数据库路径。若第一次只有 5 条，检查 raw 和 qfq 是否共用了同一个键。</p>
+<h2 id="s7"><span>07</span>实现 get_prices</h2>
+<h3>stock_agent/market/store.py · 追加第 3 段</h3>
+<p>输入四个字符串，返回按日期升序排列的字典列表。起止日期都包含在内。日期经过统一格式校验后，文本的排序与日期先后顺序相同。</p>
+<pre data-lang="python"><code>def get_prices(symbol, start, end, adjustment):
+    symbol = check_symbol(symbol)
+    start = check_date(start)
+    end = check_date(end)
+    adjustment = check_adjustment(adjustment)
+    if start &gt; end:
+        raise ValueError(&quot;起始日应早于或等于结束日&quot;)
+    if not DB_PATH.is_file():
+        raise FileNotFoundError(&quot;请先运行行情导入命令&quot;)
+
+    sql = &quot;&quot;&quot;
+        SELECT symbol, trade_date, adjustment, open, high, low, close, volume, source
+        FROM daily_prices
+        WHERE symbol = ? AND adjustment = ?
+          AND trade_date BETWEEN ? AND ?
+        ORDER BY trade_date ASC
+    &quot;&quot;&quot;
+    with closing(sqlite3.connect(DB_PATH.as_uri() + &quot;?mode=ro&quot;, uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(sql, (symbol, adjustment, start, end))
+        return [dict(row) for row in rows]
+</code></pre>
+<p>留意函数形参和 SQL 占位符的顺序。第二个问号对应 adjustment，第三个才是 start。绑定参数由数据库驱动处理。<code>mode=ro</code> 让这次查询以只读方式打开文件。</p>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe -c &quot;from stock_agent.market.store import get_prices; print(get_prices('000001.SZ','2026-03-02','2026-03-05','raw')[0])&quot;
+</code></pre>
+<p>第一条记录的日期应为 2026-03-02，close 为 10.0，source 为 demo。<code>get_prices</code> 对无匹配行返回空列表，调用者应先检查行数再取下标。</p>
+<h2 id="s8"><span>08</span>计算区间涨跌幅</h2>
+<h3>stock_agent/market/query.py · 新建</h3>
+<p>用 get_prices 返回的第一条和最后一条收盘价计算。日期落在缺失日时，输出实际匹配的首末日期。仅一条记录时，保留价格信息并提示样本不足。</p>
+<pre data-lang="python"><code>import sqlite3
+import sys
+
+from .store import get_prices
+
+
+def summarize(rows):
+    if not rows:
+        return &quot;区间内没有匹配的行情&quot;
+    first, last = rows[0], rows[-1]
+    sources = &quot;, &quot;.join(sorted({row[&quot;source&quot;] for row in rows}))
+    title = f&quot;{first['symbol']} | {first['adjustment']} | {len(rows)} 条 | {sources}&quot;
+    if len(rows) == 1:
+        return (
+            f&quot;{title}\n{first['trade_date']} 收盘 {first['close']:.2f} 元&quot;
+            &quot;\n计算区间涨跌幅需要至少两个交易日&quot;
+        )
+    change = last[&quot;close&quot;] - first[&quot;close&quot;]
+    rate = change / first[&quot;close&quot;]
+    return (
+        f&quot;{title}\n&quot;
+        f&quot;{first['trade_date']} → {last['trade_date']}\n&quot;
+        f&quot;收盘 {first['close']:.2f} → {last['close']:.2f} 元\n&quot;
+        f&quot;价差 {change:+.2f} 元 | 区间涨跌幅 {rate:+.2%}&quot;
+    )
+
+
+def run_query(args):
+    if len(args) != 4:
+        return &quot;用法示例  prices 000001.SZ 2026-03-02 2026-03-05 raw&quot;
+    try:
+        return summarize(get_prices(*args))
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        return f&quot;查询失败，{exc}&quot;
+
+
+if __name__ == &quot;__main__&quot;:
+    print(run_query(sys.argv[1:]))
+</code></pre>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe -m stock_agent.market.query 000001.SZ 2026-03-02 2026-03-05 raw
+</code></pre>
+<pre data-lang="text"><code>000001.SZ | raw | 4 条 | demo
+2026-03-02 → 2026-03-05
+收盘 10.00 → 10.50 元
+价差 +0.50 元 | 区间涨跌幅 +5.00%
+</code></pre>
+<p><code>rate</code> 在程序中是 0.05，格式符 <code>+.2%</code> 负责转为百分数并保留正负号。这里计算的是样本首末收盘价变化。raw 使用未复权价格，遇到分红送转时需要额外核对口径。</p>
+<h2 id="s9"><span>09</span>接到 V0.1 终端</h2>
+<h3>stock_agent/cli.py · 三处局部修改</h3>
+<p>先保留独立查询入口，随后给现有终端添加 <code>prices</code>。终端仍按 V0.1 的方式初始化模型配置。进入 prices 分支后的查询完全在本地执行。</p>
+<p><strong>第一处</strong>　在文件顶部、现有 <code>from .chat import ...</code> 旁边添加导入。</p>
+<pre data-lang="python"><code>from .market.query import run_query
+</code></pre>
+<p><strong>第二处</strong>　在原有 <code>COMMANDS</code> 字典内加入这一行。</p>
+<pre data-lang="python"><code>    &quot;prices&quot;: &quot;查行情，例如 prices 000001.SZ 2026-03-02 2026-03-05 raw&quot;,
+</code></pre>
+<p><strong>第三处</strong>　找到 main 函数里的 <code>cmd = user_input.lower()</code>。在它下面、原来的 exit 判断之前插入以下代码，保持缩进。空输入已由上方的判断过滤。</p>
+<pre data-lang="python"><code>        parts = user_input.split()
+        if parts[0].lower() == &quot;prices&quot;:
+            print(run_query(parts[1:]))
+            continue
+</code></pre>
+<p><code>continue</code> 让本轮在打印结果后回到输入提示符。普通问题仍交给 ChatSession。当前本地查询结果只显示在终端，下一轮自然语言问题需要显式提供数据。V0.3 再把结构化返回值交回模型。</p>
+<pre data-lang="powershell"><code>.\.venv\Scripts\python.exe main.py
+</code></pre>
+<p>进入终端后，逐行输入下列内容。</p>
+<pre data-lang="text"><code>help
+tokens
+prices 000001.SZ 2026-03-02 2026-03-05 raw
+prices 000001.SZ 2026-03-02 2026-03-05 qfq
+tokens
+exit
+</code></pre>
+<p>两次 tokens 的计数应该相同。raw 返回四行的摘要，qfq 只有一行，程序应提示需要至少两个交易日。</p>
+<h2 id="s10"><span>10</span>验收与排错</h2>
+<p>把以下输入与第 1 节的交互练习相互核对。测试均基于原始六行 CSV。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>想验证什么</th>
+<th>在终端输入或执行</th>
+<th>预期</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>日期排序和基准</td>
+<td>prices 000001.SZ 2026-03-03 2026-03-05 raw</td>
+<td>3 条，10.40 → 10.50，+0.96%</td>
+</tr>
+<tr>
+<td>负涨跌幅</td>
+<td>prices 000001.SZ 2026-03-03 2026-03-04 raw</td>
+<td>2 条，−1.92%</td>
+</tr>
+<tr>
+<td>股票隔离</td>
+<td>prices 000002.SZ 2026-03-02 2026-03-05 raw</td>
+<td>1 条，20.00 元</td>
+</tr>
+<tr>
+<td>无匹配记录</td>
+<td>prices 000001.SZ 2026-03-06 2026-03-07 raw</td>
+<td>提示区间内没有匹配行情</td>
+</tr>
+<tr>
+<td>日期逆序</td>
+<td>prices 000001.SZ 2026-03-05 2026-03-02 raw</td>
+<td>明确提示日期顺序错误</td>
+</tr>
+<tr>
+<td>非法日期</td>
+<td>prices 000001.SZ 2026-02-30 2026-03-02 raw</td>
+<td>查询失败，仍可输入下一条命令</td>
+</tr>
+<tr>
+<td>复权参数</td>
+<td>prices 000001.SZ 2026-03-02 2026-03-05 hfq</td>
+<td>提示 raw 或 qfq</td>
+</tr>
+<tr>
+<td>重复导入</td>
+<td>再跑一次第 6 节的导入命令</td>
+<td>总行数仍为 6</td>
+</tr>
+</tbody>
+</table></div>
+<h3>用断言自测</h3>
+<p>在 AAA 根目录执行以下 PowerShell 代码。断言失败时先看报错行，再打印对应的 rows 和预期值对照。</p>
+<pre data-lang="powershell"><code>@'
+from math import isclose
+from stock_agent.market.store import get_prices
+
+rows = get_prices(&quot;000001.SZ&quot;, &quot;2026-03-02&quot;, &quot;2026-03-05&quot;, &quot;raw&quot;)
+assert len(rows) == 4
+assert [row[&quot;close&quot;] for row in rows] == [10.0, 10.4, 10.2, 10.5]
+assert all(row[&quot;source&quot;] == &quot;demo&quot; for row in rows)
+assert isclose(rows[-1][&quot;close&quot;] / rows[0][&quot;close&quot;] - 1, 0.05)
+assert len(get_prices(&quot;000001.SZ&quot;, &quot;2026-03-02&quot;, &quot;2026-03-05&quot;, &quot;qfq&quot;)) == 1
+assert get_prices(&quot;000001.SZ&quot;, &quot;2026-03-06&quot;, &quot;2026-03-07&quot;, &quot;raw&quot;) == []
+print(&quot;V0.2 OK&quot;)
+'@ | .\.venv\Scripts\python.exe -
+</code></pre>
+<h3>常见错误</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>定位与修复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>attempted relative import</td>
+<td>回到 AAA 根目录，用第 6、8 节的 <code>-m</code> 命令启动包内模块</td>
+</tr>
+<tr>
+<td>no such table</td>
+<td>检查 DB_PATH，随后对同一文件执行第 6 节的导入</td>
+</tr>
+<tr>
+<td>CHECK constraint failed</td>
+<td>核对最高价、最低价、成交量、来源。整批 SQL 写入会回滚</td>
+</tr>
+<tr>
+<td>首末日期颠倒</td>
+<td>核对 ORDER BY 的字段以及 ASC 方向</td>
+</tr>
+<tr>
+<td>结果放大 100 倍</td>
+<td>检查是否在使用百分比格式前又乘了 100</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s11"><span>11</span>进阶实验与下一版本</h2>
+<ol>
+<li><strong>修订一行报价。</strong> 在练习 CSV 中把 3 月 5 日的收盘价改为 10.55，再导入一次。检查总行数仍为 6，涨跌幅变为 +5.50%。完成后还原文件并重新导入。</li>
+<li><strong>亲眼看一次回滚。</strong> 先让首行的收盘价改为 10.30，再把最后一行的成交量改为 −1（输入 ASCII 的 <code>-1</code>）。导入触发约束异常后，查询首行对应的 3 月 4 日，原收盘价应仍为 10.20。还原 CSV。</li>
+<li><strong>接入自己导出的日线。</strong> 另建一个练习库，先把源文件字段映射到本课九列，确认成交量单位、复权基准和来源。用原表任选两日验算。前复权基准发生变化时，应按同一基准重新准备完整区间。</li>
+<li><strong>准备工具调用。</strong> 在 Python 中用 <code>json.dumps(rows, ensure_ascii=False)</code> 检查查询结果能否序列化，先导入 json。思考模型需要哪些参数才能查行情，以及如何区分空结果和参数错误。</li>
+</ol>
+<p><strong>阶段完成标准</strong>　能够从空库导入并重复运行，能解释复合主键的作用，能对照手算结果定位排序、日期和口径问题。完成后按项目约定在 <code>docs/reports/</code> 记录实验要点、扩展、问题、解决方案及验收结果。</p>
+<p>V0.3 将注册 <code>get_prices</code> 作为模型可选的工具。结构化的列表可供模型使用，<code>summarize</code> 则负责生成终端摘要。</p>
+<p><a href="V0.1_接入大模型API与多轮对话.html">回看 V0.1 · 接入大模型 API 与多轮对话</a></p>
+</article></main>
+<script>
+const sample = [{"symbol": "000001.SZ", "trade_date": "2026-03-04", "adjustment": "raw", "open": "10.40", "high": "10.50", "low": "10.10", "close": "10.20", "volume": "130000", "source": "demo"}, {"symbol": "000001.SZ", "trade_date": "2026-03-02", "adjustment": "raw", "open": "9.90", "high": "10.20", "low": "9.80", "close": "10.00", "volume": "100000", "source": "demo"}, {"symbol": "000001.SZ", "trade_date": "2026-03-05", "adjustment": "raw", "open": "10.20", "high": "10.60", "low": "10.15", "close": "10.50", "volume": "150000", "source": "demo"}, {"symbol": "000001.SZ", "trade_date": "2026-03-03", "adjustment": "raw", "open": "10.05", "high": "10.50", "low": "10.00", "close": "10.40", "volume": "120000", "source": "demo"}, {"symbol": "000001.SZ", "trade_date": "2026-03-02", "adjustment": "qfq", "open": "9.40", "high": "9.70", "low": "9.30", "close": "9.50", "volume": "100000", "source": "demo"}, {"symbol": "000002.SZ", "trade_date": "2026-03-02", "adjustment": "raw", "open": "19.80", "high": "20.30", "low": "19.50", "close": "20.00", "volume": "90000", "source": "demo"}];
+const symbol = document.getElementById("symbol");
+const start = document.getElementById("start");
+const end = document.getElementById("end");
+const adj = document.getElementById("adj");
+const quotes = document.getElementById("quotes");
+const result = document.getElementById("result");
+for (let i = 2; i <= 7; i++) {
+    const date = "2026-03-0" + i;
+    start.add(new Option(date, date));
+    end.add(new Option(date, date));
+}
+end.value = "2026-03-05";
+function refresh() {
+    const rows = sample.filter(row => row.symbol === symbol.value &&
+        row.adjustment === adj.value && row.trade_date >= start.value &&
+        row.trade_date <= end.value);
+    rows.sort((a,b) => a.trade_date.localeCompare(b.trade_date));
+    quotes.replaceChildren();
+    for (const row of rows) {
+        const tr = quotes.insertRow();
+        for (const key of ["trade_date","close","volume","source"]) {
+            tr.insertCell().textContent = row[key];
+        }
+    }
+    if (start.value > end.value) {
+        result.textContent = "起始日应早于或等于结束日";
+    } else if (!rows.length) {
+        result.textContent = "区间内没有匹配的行情";
+    } else if (rows.length === 1) {
+        result.textContent = "1 条 · 计算区间涨跌幅需要至少两个交易日";
+    } else {
+        const first = Number(rows[0].close);
+        const change = Number(rows[rows.length-1].close) - first;
+        const sign = change >= 0 ? "+" : "";
+        result.textContent = rows.length + " 条 · 价差 " + sign + change.toFixed(2)
+            + " 元 · 区间涨跌幅 " + sign + (change/first*100).toFixed(2) + "%";
+    }
+}
+document.querySelector(".filters").addEventListener("change",refresh);
+refresh();
+const headings = [...document.querySelectorAll("h2")];
+function mark() {
+    const i = headings.filter(h => h.getBoundingClientRect().top < 100).length;
+    document.querySelectorAll("nav a").forEach((a,n) => a.classList.toggle("active", n === Math.max(0,i-1)));
+}
+addEventListener("scroll",mark);
+mark();
+</script>
+</body></html>

@@ -5,12 +5,14 @@ import requests
 from llm import LLMClient
 
 from .chat import MAX_ROUNDS, ChatSession
+from .market.query import run_query
 
 
 COMMANDS = {
     "help": "查看所有命令",
     "history": "打印历史消息",
     "tokens": "统计输入/输出 Token",
+    "prices": "查行情，例如 prices 000001.SZ 2026-03-02 2026-03-05 raw",
     "clear": "清空对话历史",
     "exit": "退出",
 }
@@ -48,7 +50,7 @@ def main():
     restored_rounds = (len(session.messages) - 1) // 2
     if restored_rounds:
         print(f"已恢复 {restored_rounds} 轮历史对话。")
-    print(f"Stock Agent v0.1 | 输入 help 查看所有命令 | 上下文发送最近 {MAX_ROUNDS} 轮")
+    print(f"Stock Agent v0.2 | 输入 help 查看所有命令 | 上下文发送最近 {MAX_ROUNDS} 轮")
 
     while True:
         user_input = input("\nYou: ").strip()
@@ -56,6 +58,10 @@ def main():
             continue
 
         cmd = user_input.lower()
+        parts = user_input.split()
+        if parts[0].lower() == "prices":
+            print(run_query(parts[1:]))
+            continue
         if cmd == "exit":
             print("对话结束。")
             break

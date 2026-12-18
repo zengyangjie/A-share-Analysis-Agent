@@ -12,6 +12,9 @@ __pycache__/
 history.json
 history.json.tmp
 
+# 本地练习数据（CSV 与 SQLite）
+/data/
+
 # 本地 Agent 工作约定与项目说明
 /AGENTS.md
 /docs/Agent.md
