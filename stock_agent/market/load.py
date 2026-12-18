@@ -1,3 +1,5 @@
+"""从本地 CSV 导入练习日线。先解析数据，再交给 store 统一写入。"""
+
 import csv
 import math
 
@@ -7,6 +9,7 @@ from .store import (
 
 
 def parse_row(row):
+    """把一条 CSV 记录转换为与 UPSERT 占位符同序的九个值。"""
     prices = [float(row[key]) for key in ("open", "high", "low", "close")]
     if not all(math.isfinite(value) for value in prices):
         raise ValueError("价格必须为有限数值")
@@ -21,9 +24,11 @@ def parse_row(row):
 
 
 def import_csv(path):
+    """解析失败时标明记录位置。整批通过解析后才打开数据库写入。"""
     rows = []
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv.DictReader(file)
+        # 表头占第一行，普通单行记录从第二行开始计数。
         for number, row in enumerate(reader, start=2):
             try:
                 rows.append(parse_row(row))

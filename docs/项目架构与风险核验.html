@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AAA · 项目架构与风险核验</title>
+<style>
+:root {
+  --ink:#173145; --muted:#526979; --line:#d6e1e6; --accent:#07695e;
+  --pale:#ecf6f3; --paper:#ffffff;
+}
+* {box-sizing:border-box}
+html {scroll-padding-top:20px}
+body {margin:0;background:#f2f5f7;color:var(--ink);font:16px/1.8 "Microsoft YaHei","PingFang SC",sans-serif}
+main {max-width:1270px;margin:auto;display:grid;grid-template-columns:196px minmax(0,1fr);gap:30px;padding:32px 24px}
+nav {position:sticky;top:28px;align-self:start;max-height:92vh;overflow:auto;font-size:14px}
+nav strong {display:block;font:700 14px/1.5 Consolas,monospace;letter-spacing:1.6px;color:var(--accent);margin:10px 0 20px}
+a {color:var(--accent);text-underline-offset:4px;text-decoration-thickness:1px}
+nav a {display:block;padding:8px 12px;color:var(--muted);text-decoration:none;border-left:2px solid var(--line)}
+nav a:hover,nav a:focus {background:#e0eeeb;color:var(--accent);border-color:var(--accent)}
+article {min-width:0;background:var(--paper);border-radius:16px;overflow-wrap:anywhere;box-shadow:0 5px 25px #1a405407}
+header {background:#113047;color:white;padding:35px 5%;border-radius:16px 16px 0 0}
+header small {font:600 14px/1.6 Consolas,monospace;color:#89e3cc;letter-spacing:1px}
+h1 {font-size:clamp(26px,3.1vw,38px);line-height:1.4;margin:8px 0 10px}
+header p {color:#e3eef5;margin:0;max-width:48em}
+section {margin:0 5%;padding:30px 0;border-bottom:1px solid var(--line)}
+section:last-child {border:0}
+h2,h3 {line-height:1.45;margin:0 0 14px}
+h2 {font-size:23px}
+h3 {font-size:17px;color:var(--accent);margin-top:24px}
+p {margin:10px 0}
+code,pre {font:0.93em/1.6 Consolas,"Microsoft YaHei",monospace}
+code {background:#eef3f6;padding:2px 4px;border-radius:4px}
+pre {padding:17px 20px;background:#142f43;color:#ecf6f9;border-radius:9px;overflow:auto;white-space:pre-wrap}
+aside {margin:16px 0;padding:12px 18px;background:var(--pale);border-left:3px solid var(--accent)}
+.scroll {overflow:auto}
+table {width:100%;border-collapse:collapse;font-size:14px;line-height:1.75}
+th,td {padding:12px 13px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th {background:#eaf0f4;font-weight:600}
+td:first-child {font-weight:600}
+tr:last-child td {border:0}
+tr:hover td {background:#f6fafb}
+fieldset {min-width:0;margin:0;border:1px solid var(--line);border-radius:10px;padding:18px}
+legend {font-size:14px;color:var(--muted)}
+input[type=radio] {position:absolute;opacity:0;pointer-events:none}
+label {display:inline-block;margin:0 4px 6px 0;cursor:pointer;border:1px solid var(--line);padding:6px 14px;font-size:14px;font-weight:bold;border-radius:6px}
+input:checked+label {background:var(--accent);color:white;border-color:var(--accent)}
+input:focus-visible+label {outline:3px solid #e59649;outline-offset:2px}
+.route {display:none}
+#tool:checked~.tool,#chat:checked~.chat,#price:checked~.price,#load:checked~.load {display:block}
+.route h3 {margin:15px 0 8px}
+.flow {display:flex;align-items:stretch;gap:7px;margin:14px 0}
+.flow b {display:flex;flex-direction:column;justify-content:center;flex:1;min-width:0;border:1px solid #dce6ec;background:#f3f7fa;padding:12px 6px;text-align:center;border-radius:7px;font-size:14px}
+.flow .local {background:#e5f5ef;border-color:#c9e7dc}
+.flow .remote {background:#fff1df;border-color:#f4d9b4}
+.flow span {font:13px/1.5 Consolas,monospace;color:#415469}
+.flow i {align-self:center;font-style:normal;color:#638397}
+.note,footer {font-size:14px;color:var(--muted)}
+ol,ul {padding-left:1.4em}
+li {margin:7px 0}
+
+.map {display:block;width:100%;min-width:790px;background:#f8fafb;border:1px solid var(--line);border-radius:10px}
+.map text {text-anchor:middle;fill:#183347;font:16px Consolas,"Microsoft YaHei",monospace}
+.map .node {text-decoration:none}
+.map .node rect {rx:10;fill:#fff;stroke:#bad0db;stroke-width:1.5}
+.map .node text:first-of-type {font:600 16px "Microsoft YaHei",sans-serif}
+.map .head rect {fill:#14344c;stroke:#14344c}
+.map .head text {fill:white}
+.map .local rect {fill:#e1f3eb;stroke:#96cabc}
+.map .remote rect {fill:#fff0db;stroke:#ebc080}
+.map .node:hover rect,.map .node:focus rect {stroke:#086d62;stroke-width:3}
+.map .edges path {fill:none;stroke:#507182;stroke-width:2;marker-end:url(#arrow)}
+.map .edge-labels text {font-size:14px;fill:#435d6b}
+@media print {.map {min-width:0;break-inside:avoid}}
+footer {padding:0 5% 30px}
+@media(max-width:970px) {
+ main {display:block;padding:12px}
+ nav {position:static;margin-bottom:10px;max-height:none}
+ nav strong {margin:8px 6px}
+ nav a {display:inline-block;padding:4px 8px;border:0}
+}
+@media(max-width:670px) {
+ body {font-size:15px}
+ section {padding:22px 0}
+ fieldset {padding:11px}
+ .flow {flex-direction:column;gap:2px}
+ .flow b {padding:7px}
+ .flow i {transform:rotate(90deg);line-height:1.2}
+
+ table {min-width:570px}
+ label {padding:6px 8px}
+}
+@page {size:A4;margin:15mm}
+@media print {
+ body,header,header p,header small,pre {background:white;color:#132f40;font-size:10pt}
+ main,article,.route {display:block;box-shadow:none;padding:0}
+ nav,fieldset input,fieldset label,legend {display:none}
+ fieldset,header {padding:0;border:none}
+ section {margin:0;padding:14px 0}
+ .scroll {overflow:visible}
+ table {font-size:9pt;min-width:0}
+ th,td {padding:6px}
+ h2,h3 {break-after:avoid}
+ .route,tr,aside,pre {break-inside:avoid}
+ .flow {flex-direction:row}
+ .flow i {transform:none}
+}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="文档目录">
+<strong>AAA / STOCK AGENT</strong>
+<a href="#overview">架构总览</a>
+<a href="#map">模块调用图</a>
+<a href="#routes">四条执行路径</a>
+<a href="#modules">源码与职责</a>
+<a href="#protocol">一次 ask 的消息流</a>
+<a href="#data">数据与权限边界</a>
+<a href="#checks">验收与参考</a>
+</nav>
+<article>
+<header id="overview">
+<small>V0.3　/　2026-12-18</small>
+<h1>项目架构与风险核验</h1>
+<p>普通对话和工具问答共享模型客户端，本地行情与工具查询共享 SQLite 和区间统计。默认一次输出完整回答。终端可直接离线启动。</p>
+</header>
+<section id="map">
+<h2>模块与方法调用图</h2>
+<p>从左上方的终端入口开始，沿箭头追踪调用。单独运行导入模块时从右上角开始。点击节点可定位到下方的源码索引。</p>
+<div class="scroll">
+<svg viewBox="0 0 1000 672" class="map" xmlns="http://www.w3.org/2000/svg" role="group" aria-labelledby="graph-title graph-desc">
+<title id="graph-title">AAA 的调用关系和共享组件</title>
+<desc id="graph-desc">终端分发普通对话、工具问答和本地查询。对话和工具共享模型客户端。行情工具和本地查询共享行情读取与统计。导入模块独立写库。</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#507182"/></marker></defs>
+<g class="edges">
+<path d="M375 91 V116 H125 V152"/>
+<path d="M375 91 V152"/>
+<path d="M375 116 H625 V152"/>
+<path d="M875 91 V152"/>
+<path d="M125 249 V315"/>
+<path d="M70 249 V277 H5 V523 H18"/>
+<path d="M316 249 V277 H183 V315"/>
+<path d="M375 249 V315"/>
+<path d="M625 249 V315"/>
+<path d="M875 249 V315"/>
+<path d="M482 364 H518"/>
+<path d="M375 412 V475"/>
+<path d="M682 249 V285 H748 V524 H482"/>
+<path d="M625 412 V447 H875 V475"/>
+<path d="M925 412 V475"/>
+<path d="M182 412 V442 H248 V622 H232"/>
+</g>
+<g class="edge-labels">
+<text x="245" y="268">模型决策</text>
+<text x="527" y="515">summarize</text>
+<text x="714" y="440">读</text>
+<text x="947" y="451">写</text>
+</g>
+<a href="#cli" class="node head"><rect x="166" y="13" width="418" height="78"/><text x="375" y="44">main.py → stock_agent/cli.py</text><text x="375" y="69">main() · 创建会话并分发命令</text></a>
+<a href="#load-module" class="node local"><rect x="768" y="13" width="214" height="78"/><text x="875" y="44">独立导入入口</text><text x="875" y="69">data/demo.csv</text></a>
+<a href="#session" class="node"><rect x="18" y="152" width="214" height="97"/><text x="125" y="179">普通对话 · chat</text><text x="125" y="206">cli.run_turn</text><text x="125" y="230">ChatSession.ask</text></a>
+<a href="#runner" class="node"><rect x="268" y="152" width="214" height="97"/><text x="375" y="179">ask · tools.runner</text><text x="375" y="206">run_ask → ask_once</text><text x="375" y="230">prepare_batch</text></a>
+<a href="#query" class="node"><rect x="518" y="152" width="214" height="97"/><text x="625" y="179">prices · market.query</text><text x="625" y="206">run_query</text><text x="625" y="230">独立查询也走此入口</text></a>
+<a href="#load-module" class="node"><rect x="768" y="152" width="214" height="97"/><text x="875" y="179">market.load</text><text x="875" y="206">import_csv</text><text x="875" y="230">parse_row</text></a>
+<a href="#client" class="node remote"><rect x="18" y="315" width="214" height="97"/><text x="125" y="342">llm.LLMClient</text><text x="125" y="369">chat → complete</text><text x="125" y="393">可选 chat_stream</text></a>
+<a href="#registry" class="node"><rect x="268" y="315" width="214" height="97"/><text x="375" y="342">tools.registry</text><text x="375" y="369">prepare / invoke</text><text x="375" y="393">price_result</text></a>
+<a href="#store" class="node local"><rect x="518" y="315" width="214" height="97"/><text x="625" y="342">market.store</text><text x="625" y="369">get_prices</text><text x="625" y="393">normalize_query</text></a>
+<a href="#store" class="node local"><rect x="768" y="315" width="214" height="97"/><text x="875" y="342">market.store</text><text x="875" y="369">init_db</text><text x="875" y="393">upsert_prices</text></a>
+<a href="#history" class="node local"><rect x="18" y="475" width="214" height="97"/><text x="125" y="502">history.json</text><text x="125" y="529">load_history</text><text x="125" y="553">save_history</text></a>
+<a href="#query" class="node"><rect x="268" y="475" width="214" height="97"/><text x="375" y="502">market.query</text><text x="375" y="529">price_stats</text><text x="375" y="553">format_stats</text></a>
+<a href="#store" class="node local"><rect x="768" y="475" width="214" height="97"/><text x="875" y="502">SQLite 行情库</text><text x="875" y="529">tutorial.sqlite3</text><text x="875" y="553">daily_prices</text></a>
+<a href="#client" class="node remote"><rect x="18" y="593" width="214" height="60"/><text x="125" y="628">_post → 模型 API</text></a>
+</svg>
+</div>
+<p class="note">橙色表示模型通信，绿色表示本地数据操作。图中仅画出主要调用方向，返回值沿调用链交回上层。ask 直接调用 complete，普通对话默认通过 chat 调用 complete。</p>
+</section>
+<section id="routes">
+<h2>从一条命令看执行路径</h2>
+<p>从 <code>main.py</code> 启动后，<code>cli.main</code> 根据输入分流。CSV 导入使用独立的模块入口。切换下方选项查看每条路径经过的函数、数据和状态。</p>
+<fieldset>
+<legend>选择入口</legend>
+<input id="tool" name="path" type="radio" checked><label for="tool">ask 工具问答</label>
+<input id="chat" name="path" type="radio"><label for="chat">普通对话</label>
+<input id="price" name="path" type="radio"><label for="price">prices 本地查询</label>
+<input id="load" name="path" type="radio"><label for="load">CSV 导入</label>
+<div class="route tool">
+<h3>模型选择参数，Python 执行查询</h3>
+<pre>ask 查 000001.SZ 从 2026-03-02 到 2026-03-05 的不复权涨跌幅</pre>
+<div class="flow"><b>独立问题<span>run_ask</span></b><i>→</i><b class="remote">选择工具<span>complete</span></b><i>→</i><b class="local">校验与查库<span>invoke</span></b><i>→</i><b class="remote">选择展示格式<span>complete</span></b><i>→</i><b>生成本地结果<span>render_result</span></b></div>
+<p><code>ask_once</code> 为每个问题新建消息列表。模型直接回答或追问时，在第一次回复后结束。若请求调用，程序预检整批、合并同一查询并按编号回传。模型选择摘要或逐日明细，Python 负责展示数值。</p>
+<p class="note">模型回复 1 或 2 次 · 每轮单列用量 · 调用记录只在当轮保留 · 追问需重新提供完整条件</p>
+</div>
+<div class="route chat">
+<h3>每次发出最近五轮，磁盘保留完整历史</h3>
+<pre>我在研究一家消费电子公司，应该先看哪些经营指标？</pre>
+<div class="flow"><b>普通问题<span>run_turn</span></b><i>→</i><b>组装上下文<span>ChatSession.ask</span></b><i>→</i><b class="remote">默认完整生成<span>chat → complete</span></b><i>→</i><b>显示正文<span>on_piece</span></b><i>→</i><b class="local">保存问答<span>history.json</span></b></div>
+<p>启动时恢复成对问答，系统提示词取自当前代码。模型接收系统消息、最近五轮和本轮问题。默认 <code>LLM_STREAM=false</code>。普通问答获取完整正文后一次显示，保存成功后更新内存和计数。显式设置 <code>LLM_STREAM=true</code> 可逐段显示，生成正常停止且收到传输结束标记后提交问答。</p>
+<p class="note">只统计本进程已保存的普通问答 · clear 先保存再切换内存 · 用量缺项标记统计不完整</p>
+</div>
+<div class="route price">
+<h3>相同参数可以直接核对模型的查询结果</h3>
+<pre>prices 000001.SZ 2026-03-02 2026-03-05 raw</pre>
+<div class="flow"><b>解析四个参数<span>run_query</span></b><i>→</i><b class="local">校验与只读查询<span>get_prices</span></b><i>→</i><b class="local">按日期排序<span>daily_prices</span></b><i>→</i><b>计算并显示<span>summarize</span></b></div>
+<p>按股票代码、复权口径和日期闭区间读取日线。程序用实际匹配的首末日期和收盘价计算区间变化。零条时提示空区间，一条时提示样本不足。</p>
+<p class="note">本次查询模型请求为零 · 可独立运行 python -m stock_agent.market.query 加四个参数</p>
+</div>
+<div class="route load">
+<h3>先解析整份文件，再以事务写入</h3>
+<pre>python -m stock_agent.market.load</pre>
+<div class="flow"><b class="local">读取文件<span>data/demo.csv</span></b><i>→</i><b>解析与转换<span>parse_row</span></b><i>→</i><b>建表<span>init_db</span></b><i>→</i><b class="local">批量更新<span>upsert_prices</span></b></div>
+<p>价格必须为有限数，数据库再检查正价、成交量、最高最低价关系和来源。相同主键覆盖原报价和来源。约束异常会回滚这一批行情写入。打印的数量是全表行数。</p>
+<p class="note">独立模块入口 · 写入 data/tutorial.sqlite3 · 使用本地练习样本</p>
+</div>
+</fieldset>
+<p class="note">图中绿色表示本地数据操作，橙色表示向模型服务发出请求。打印时四条路径会全部展开。</p>
+</section>
+
+<section id="modules">
+<h2>源码与职责</h2>
+<p>点击文件名可打开源码，按方法名定位实现。</p>
+<div class="scroll"><table>
+<thead><tr><th style="width:25%">文件</th><th style="width:34%">建议从这里读起</th><th>负责的决策</th></tr></thead>
+<tbody>
+
+<tr id="entry"><td><a href="../main.py">main.py</a> / <a href="../config.py">config.py</a></td><td>启动入口、STREAM</td><td>读取环境变量和 .env。模型凭据在发出网络请求前校验。</td></tr>
+<tr id="cli"><td><a href="../stock_agent/cli.py">cli.py</a></td><td>main、run_ask、run_turn</td><td>命令分发，按入口展示用量与响应。</td></tr>
+<tr id="session"><td><a href="../stock_agent/chat.py">chat.py</a></td><td>ChatSession.ask / clear、TurnStats</td><td>取最近五轮，调用模型，提交历史并统计耗时与用量。</td></tr>
+<tr id="history"><td><a href="../stock_agent/history.py">history.py</a></td><td>save_history、load_history</td><td>校验消息配对，写临时文件并替换正式历史。</td></tr>
+<tr id="client"><td><a href="../llm.py">llm.py</a></td><td>LLMClient.chat、complete、chat_stream、_post</td><td>统一非流式请求、可选 SSE、重试和结束校验。normalize_usage 保留非负整数计数。</td></tr>
+<tr id="runner"><td><a href="../stock_agent/tools/runner.py">tools/runner.py</a></td><td>ask_once、prepare_batch、render_result</td><td>工具编排、调用去重、编号配对和本地输出。</td></tr>
+<tr id="registry"><td><a href="../stock_agent/tools/registry.py">tools/registry.py</a></td><td>prepare、invoke、price_result</td><td>校验工具与参数，调用登记的处理函数，限制收盘明细长度。</td></tr>
+<tr id="load-module"><td><a href="../stock_agent/market/load.py">market/load.py</a></td><td>parse_row、import_csv</td><td>解析 CSV，校验类型和有限数值，提交整批写入。</td></tr>
+<tr id="store"><td><a href="../stock_agent/market/store.py">market/store.py</a></td><td>init_db、upsert_prices、normalize_query、get_prices</td><td>表约束、同键更新、查询参数规范化和只读区间查询。</td></tr>
+<tr id="query"><td><a href="../stock_agent/market/query.py">market/query.py</a></td><td>run_query、summarize、price_stats、format_stats</td><td>为 prices 和 ask 共用一套完整区间计算与格式化规则。</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="protocol">
+<h2>一次 ask 的消息流</h2>
+<ol>
+<li><strong>选择调用。</strong> 第一次请求含系统提示词、问题和工具描述。概念解释可直接返回。没有工具记录时，direct_answer 按问题关键词及回答中的数字判断是否提示补查，这项文本判断可能误判带数字的概念问题。</li>
+<li><strong>整批预检。</strong> 每批最多 4 项。先检查编号唯一性、名称、JSON 参数及日期、口径和代码格式。预检通过后，按规范化参数复用本轮查询结果。</li>
+<li><strong>区间统计。</strong> 先对完整区间计算首末日期、收盘价、价差与涨跌幅，再取最近 60 条收盘明细。超过上限时同时给出总数和省略数。</li>
+<li><strong>编号配对。</strong> 同一结果可用于多个不同调用编号。程序为每个编号各发一条 tool 消息。第二次请求沿用本轮消息，省略工具定义。</li>
+<li><strong>输出。</strong> 用户明确要求逐日数据或模型选择 daily 时，显示摘要和明细。其余有效文字按摘要展示。行情数字全部由 Python 填入。重复查询只展示一份结果。</li>
+</ol>
+<pre>system → user → assistant.tool_calls[call_1, call_2]
+              → tool(tool_call_id=call_1)
+              → tool(tool_call_id=call_2)
+              → assistant.content → render_result</pre>
+<aside><strong>用本地命令核对。</strong> 将 ask 打印的股票、起止日与口径依次填入 prices。查询 000001.SZ 的模拟数据，2026-03-02 至 2026-03-05 的 raw 区间从 10.00 元到 10.50 元，两条路径均应显示 +5.00%。</aside>
+<div class="scroll"><table><thead><tr><th>工具返回</th><th>如何读取</th></tr></thead><tbody>
+<tr><td>ok=true</td><td>data 中的 count 表示完整样本数，closes 为限定长度的日期与收盘价对，omitted 是省略条数。rate 以小数表示，展示时按百分数格式化。</td></tr>
+<tr><td>count 为 0 或 1</td><td>分别提示无匹配、仅有一个收盘价，rate 和 change 均为空。</td></tr>
+<tr><td>ok=false</td><td>工具执行失败，显示错误。整批预检失败时直接返回原因，停止本轮。</td></tr>
+</tbody></table></div>
+</section>
+<section id="data">
+<h2>数据与权限边界</h2>
+<div class="scroll"><table><thead><tr><th style="width:23%">位置</th><th style="width:39%">程序实际处理的数据</th><th>运行时需要留意</th></tr></thead><tbody>
+<tr><td>环境与 .env</td><td>API_KEY 用于请求头，API_URL 选择服务端，MODEL 选择模型。已有环境变量优先。</td><td>目前仅检查非空。部署前应校验端点协议和预期主机，诊断信息隐藏查询参数及凭据。</td></tr>
+<tr><td>history.json</td><td>明文问答和系统消息。恢复时使用当前代码里的系统提示词，普通会话最多重发五轮历史。</td><td>每轮重写全量历史。共用固定文件的多个进程可能相互覆盖。多人或多会话使用前按会话分文件，并定义保留期限。</td></tr>
+<tr><td>daily_prices</td><td>复合主键为 symbol、adjustment、trade_date。预定义 SQL 绑定参数，查询采用 mode=ro，写入由独立导入流程负责。</td><td>同键的后一次导入会替换先前的来源。多数据源或历史回放需要版本、采集时点和复权基准。</td></tr>
+<tr><td>发往模型的内容</td><td>ask 会发送问题、工具描述，以及调用后的最近至多 60 条收盘明细、来源、全区间统计或执行错误。prices 的查询在本地完成。</td><td>接入真实资料时按问题选取必需字段。仅请求涨跌幅时通常只需首末值、口径、日期、条数和来源。</td></tr>
+<tr><td>工具权限</td><td>当前只登记 get_prices。模型提供参数，Python 选择已登记的执行函数，表名与 SQL 结构由代码给定。</td><td>增加新闻或文档工具时，将外部文本当作资料处理。新增写操作时需单独定义权限、确认条件及重复执行规则。</td></tr>
+</tbody></table></div>
+<p class="note">已检查 Git 当前索引和忽略规则，.env、history.json 和 data/ 均受忽略。忽略规则只影响版本管理，运行时的数据传输仍由上述路径决定。</p>
+</section>
+
+<section id="checks">
+<h2>验收与参考</h2>
+<p>在 AAA 根目录运行以下命令。测试使用独立临时数据库、模拟模型和临时历史文件。真实接口联调情况与逐项用例见实验总结。</p>
+<pre>python -B -m unittest discover -s tests -v</pre>
+<p><a href="../tests/test_v03.py">离线回归测试</a> · <a href="reports/V0.3_实验总结.md">V0.3 验收与测试用例</a> · <a href="../README.md">运行指南</a> · <a href="股票分析Agent设计报告.html">初始设计</a></p>
+<p><a href="tutorials/V0.1_接入大模型API与多轮对话.html">V0.1 对话</a>　·　<a href="tutorials/V0.2_SQLite股票行情数据库.html">V0.2 行情</a>　·　<a href="tutorials/V0.3_FunctionCalling与工具注册.html">V0.3 工具调用</a></p>
+<p><a href="https://api-docs.deepseek.com/guides/tool_calls/">DeepSeek 工具协议</a>　·　<a href="https://docs.python.org/3/library/sqlite3.html#how-to-work-with-sqlite-uris">Python SQLite 只读 URI</a>　·　<a href="#overview">回到顶部 ↑</a></p>
+</section>
+</article>
+</main>
+</body>
+</html>
